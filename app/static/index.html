@@ -41,6 +41,7 @@
           <label>Strategie
             <select id="sturing-strategie">
               <option value="maximale_besparing">Maximale besparing (plan volgen)</option>
+              <option value="eigen_verbruik_zon">Eigen verbruik zon (niet laden van het net)</option>
               <option value="nul_op_de_meter">Alleen nul op de meter</option>
             </select>
           </label>
@@ -109,6 +110,12 @@
         <div class="tegels tegels-breed" id="tegels-week"></div>
         <div class="grafiek" id="g-week-kosten"></div>
         <div class="tabel-wrap" id="t-week"></div>
+      </div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Wekelijkse controle</h2><span class="kaart-sub" id="controle-sub"></span>
+          <button class="knop" id="controle-draai" hidden>Nu draaien</button></div>
+        <p class="tekst" id="controle-tekst"></p>
+        <div class="tabel-wrap" id="t-controle"></div>
       </div>
       <div class="kaart">
         <div class="kaart-kop"><h2>Terugblik</h2><span class="kaart-sub" id="terug-sub"></span></div>
