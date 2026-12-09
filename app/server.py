@@ -238,23 +238,35 @@ _bronnen = control.SourceRefresher(
     lambda nu_ms, cfg: sources.refresh(nu_ms, cfg, shadow.DbCache(db, kv_lees, kv_zet)))
 
 
-def api_stap(p):
-    """Maakt het plan voor dit kwartier, bewaart meting en plan voor het dashboard en geeft de opdrachten terug."""
-    antwoord, pakket = control.step(p, db, kv_lees, kv_zet, _bronnen, LAT, LON)
-    verwerk(pakket)
-    with db() as con:
-        kv_zet(con, 'laatste_stap', antwoord['gemaakt'])
+def api_stap(p, gemeten=True):
+    """Maakt het plan voor dit kwartier, bewaart meting en plan voor het dashboard en geeft de opdrachten terug.
+    gemeten=False: de meting is die van de vorige stap (bij een statusmelding) en wordt niet opnieuw bewaard."""
+    antwoord, pakket = control.step(p, db, kv_lees, kv_zet, _bronnen, LAT, LON, measured_now=gemeten)
+    if gemeten:
+        verwerk(pakket)
+        with db() as con:
+            kv_zet(con, 'laatste_stap', antwoord['gemaakt'])
     return antwoord
+
+
+STUURT_MAX_MIN = 20   # zo lang na de laatste stap geldt de container als degene die stuurt
 
 
 def api_status(p):
     """Elke minuut van de koppeling: nieuwe opdrachten alleen als strategie of override veranderd is."""
-    return control.status(p, db, kv_lees, kv_zet, api_stap)
+    return control.status(p, db, kv_lees, kv_zet, lambda verzoek: api_stap(verzoek, gemeten=False))
+
+
+def sturing_staat(con):
+    """Strategie en override, of het dashboard mag wijzigen, en of de container op dit moment stuurt."""
+    leeftijd = minuten_geleden(kv_lees(con, 'laatste_stap')[0])
+    return control.read_state(con, kv_lees) | {
+        'kan_wijzigen': bool(WACHTWOORD), 'stuurt': leeftijd is not None and leeftijd <= STUURT_MAX_MIN}
 
 
 def api_sturing():
     with db() as con:
-        return control.read_state(con, kv_lees) | {'kan_wijzigen': bool(WACHTWOORD)}
+        return sturing_staat(con)
 
 
 def api_sturing_zet(p):
@@ -263,9 +275,10 @@ def api_sturing_zet(p):
     if not wijziging:
         raise control.BadRequest('geef strategie of override')
     with db() as con:
-        staat = control.set_state(con, kv_lees, kv_zet, wijziging, 'dashboard')
+        control.set_state(con, kv_lees, kv_zet, wijziging, 'dashboard')
+        staat = sturing_staat(con)
     log.info('sturing gewijzigd vanuit het dashboard: %s', wijziging)
-    return staat | {'kan_wijzigen': True}
+    return staat
 
 
 def schaduw_plannen(p):

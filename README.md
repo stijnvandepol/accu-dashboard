@@ -119,6 +119,9 @@ With the container in control you can steer it yourself:
 - **Homey**: start *Accu-Uitvoerder* from a flow with the argument `override LADEN 120` (action and minutes; also
   `VASTHOUDEN` or `AUTO`), and `override uit` to end it. Handy for a button or a voice command.
 - An override ends by itself (a day at most), and the safety rules keep applying to it.
+- The card warns when the container is not in control (no step in the last 20 minutes). What you set then is
+  kept and applies as soon as the container takes over, so check the card before you switch.
+- Ending or replacing a Homey override in the dashboard sticks; Homey only counts again when its flow sets a new one.
 - A change takes effect at the next quarter. To make it take effect within a minute, add a flow that starts
   *Accu-Uitvoerder* every minute with the argument `status`. That run only acts when something changed.
 

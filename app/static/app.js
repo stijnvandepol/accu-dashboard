@@ -363,7 +363,8 @@
     $('sturing-tekst').textContent = !d.kan_wijzigen
       ? 'Alleen lezen. Stel DASHBOARD_WACHTWOORD in om hier de strategie te kiezen of handmatig in te grijpen.'
       : o ? 'Handmatig ' + ACTIE_NAAM[o.actie] + ' tot ' + fTijd.format(new Date(o.tot)) + (o.bron === 'homey' ? ' (ingesteld in Homey)' : '') + '. Daarna volgt de planner weer de strategie. De veiligheidsregels (zekering, reserve, kou) blijven gelden.'
-        : 'Een wijziging gaat in bij de eerstvolgende melding van Homey: binnen een minuut, of anders bij het volgende kwartier. Dit werkt alleen als de container stuurt (Accu-Uitvoerder).';
+        : 'Een wijziging gaat in bij de eerstvolgende melding van Homey: binnen een minuut, of anders bij het volgende kwartier.';
+    if (d.kan_wijzigen && !d.stuurt) $('sturing-tekst').textContent = 'Let op: de container stuurt nu niet (geen stap van de Accu-Uitvoerder in de laatste 20 minuten). ' + (o || d.strategie !== 'maximale_besparing' ? 'Wat hier is ingesteld gaat pas gelden zodra de container stuurt.' : 'Wat je hier instelt gaat pas gelden zodra de container stuurt.');
   }
   async function laadSturing() { toonSturing(await haal('/api/sturing')); }
   async function zetSturing(wijziging) {

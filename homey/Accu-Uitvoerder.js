@@ -104,7 +104,7 @@ const report = text => {
 const argument = String((typeof args !== 'undefined' && args[0]) || '').trim().split(/\s+/);
 const mode = argument[0] === 'status' || argument[0] === 'override' ? 'status' : 'step';
 if (argument[0] === 'override') {
-  const minutes = Number(argument[2]);
+  const minutes = Math.min(Number(argument[2]), 24 * 60);   // an override lasts a day at most
   if (argument[1] === 'uit') { if (LIVE) global.set('laadplan_override', null); }
   else if (OVERRIDE_ACTIONS.includes(argument[1]) && minutes > 0) {
     if (LIVE) global.set('laadplan_override', { actie: argument[1], tot: new Date(now.getTime() + minutes * 60000).toISOString() });
