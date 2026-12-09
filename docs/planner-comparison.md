@@ -38,16 +38,30 @@ plan there were fewer charge quarters:
 2–7 quarters less in eight of ten cases, and in one case (`kleine_vraag_een_accu`) the current decision becomes
 VASTHOUDEN instead of AUTO. Raising it is a choice between battery life and small gains; decide on the score log.
 
-## Not done yet, in order of value
+## Options added after this comparison
 
-1. **Feed-in price and feed-in costs after 2027.** The planner already switches export to market price + markup on
-   1 January 2027. Supplier feed-in costs (terugleverkosten) are not modelled yet.
-2. **A pessimistic scenario** for solar and consumption (Predbat: PV10 weight 0.15, consumption ×1.1), against empty
-   evenings. About twice the computing time.
-3. **Savings report** against "no battery" and "always AUTO" per day. The costs are already computed (`costs`).
-4. **Efficiency per power level** and lower charge power near full (EMHASS), instead of a single threshold of 250 W.
-5. **Selling to the grid** (Victron "trade"): after 2027 energy tax is not paid back on export, so this rarely pays
+All are off by default, so the planner keeps deciding like the Homey script. Set them in the household profile.
+
+| Setting | Range | Default | What it does |
+|---|---|---|---|
+| `VOORSPELLING_VERTROUWEN` | 0.5–1 | 1 | Pulls predicted prices towards their mean. |
+| `TERUGLEVERKOSTEN` | 0–0.30 €/kWh | 0 | What the supplier charges per exported kWh after net metering ends; lowers the value of export, so storing solar is worth more. |
+| `VOORZICHTIG` | 0–0.5 | 0 | Weight of a pessimistic scenario (30% less sun, 10% more consumption) in the forecast. The running quarter is measured and stays as it is. |
+| `LADEN_AFBOUWEN_VANAF` | 80–100 % | 100 | Above this level the charge power drops linearly to a quarter at full, as batteries do. Makes charge times near full realistic. |
+
+Measured on `winter_avondpiek_middag`: `VOORZICHTIG` 0.5 changes 84 of the plan rows and `LADEN_AFBOUWEN_VANAF` 80
+changes 13; the current decision stays LADEN. `TERUGLEVERKOSTEN` changes nothing in the test cases: they are all
+winter days without a solar surplus. Its effect shows from spring 2027; test it then on real days.
+
+## Not done yet
+
+1. **Check the taper against the real battery.** The Marstek charge curve near full is not measured; the quarter
+   share at full is an assumption.
+2. **Efficiency per power level** (EMHASS), instead of a single threshold of 250 W.
+3. **Selling to the grid** (Victron "trade"): after 2027 energy tax is not paid back on export, so this rarely pays
    for a home battery *(not calculated)*.
+
+The savings per day against "no battery" already exist: the Homey score log, shown under **Week**.
 
 Changes that make the planner decide differently from the Homey script belong in phase 2. Judge them on the score
 log with real prices, not on the test cases.

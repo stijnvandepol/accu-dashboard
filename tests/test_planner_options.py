@@ -32,5 +32,61 @@ class ForecastTrust(unittest.TestCase):
         self.assertLess(spread([r[price] for r in half.rows[known:]]), spread([r[price] for r in full.rows[known:]]))
 
 
+class FeedInCost(unittest.TestCase):
+    """After net metering ends, exporting earns the market price minus what the supplier charges."""
+
+    def slots(self, name, **options):
+        inp = fa.plan_input(fa.load(name))
+        cfg = dataclasses.replace(inp.config, **options)
+        inp = dataclasses.replace(inp, config=cfg)
+        return core.build_slots(inp, inp.now_ms // core.QUARTER_MS * core.QUARTER_MS)[0]
+
+    def test_lowers_the_sell_price_after_net_metering(self):
+        name = fa.names()[0]
+        ended = {'net_metering_until': '2020-01-01T00:00:00+01:00'}
+        without, with_cost = self.slots(name, **ended), self.slots(name, **ended, feed_in_cost=0.10)
+        for a, b in zip(without, with_cost, strict=True):
+            self.assertAlmostEqual(a.sell - b.sell, 0.10)
+            self.assertEqual(a.buy, b.buy)
+
+    def test_no_effect_while_net_metering_applies(self):
+        name = fa.names()[0]
+        still = {'net_metering_until': '2099-01-01T00:00:00+01:00'}
+        self.assertEqual(
+            [s.sell for s in self.slots(name, **still)], [s.sell for s in self.slots(name, **still, feed_in_cost=0.10)]
+        )
+
+
+class Caution(unittest.TestCase):
+    def test_less_sun_and_more_consumption_except_now(self):
+        name = fa.names()[0]
+        normal, careful = plan(name), plan(name, caution=0.5)
+        self.assertEqual(normal.consumption_w[0], careful.consumption_w[0])  # the running quarter is measured
+        self.assertEqual(normal.solar_forecast_w[0], careful.solar_forecast_w[0])
+        self.assertAlmostEqual(sum(careful.consumption_w[1:]) / sum(normal.consumption_w[1:]), 1.05, places=2)
+        if sum(normal.solar_forecast_w[1:]):
+            self.assertAlmostEqual(sum(careful.solar_forecast_w[1:]) / sum(normal.solar_forecast_w[1:]), 0.85, places=2)
+        self.assertGreaterEqual(careful.costs['plan'], normal.costs['plan'])
+
+
+class ChargeTaper(unittest.TestCase):
+    def optimizer(self, **options):
+        inp = fa.plan_input(fa.load(fa.names()[0]))
+        cfg = dataclasses.replace(inp.config, **options)
+        slots = [core._Slot(0, 0.2, 0.2, False)]
+        return core._Optimizer(slots, core._fleet(inp), cfg, 0.9)
+
+    def test_off_by_default(self):
+        o = self.optimizer()
+        self.assertEqual(o.max_charge_kwh(o.e_max - 0.01), o.max_kwh)
+
+    def test_power_drops_to_a_quarter_when_full(self):
+        o = self.optimizer(charge_taper_from_pct=90)
+        self.assertEqual(o.max_charge_kwh(o.taper_from), o.max_kwh)
+        halfway = (o.taper_from + o.e_max) / 2
+        self.assertAlmostEqual(o.max_charge_kwh(halfway), o.max_kwh * 0.625)
+        self.assertAlmostEqual(o.max_charge_kwh(o.e_max), o.max_kwh * 0.25)
+
+
 if __name__ == '__main__':
     unittest.main()

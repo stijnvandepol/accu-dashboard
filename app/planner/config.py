@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime
 from typing import Any
 
@@ -41,6 +41,9 @@ TUNABLES = (
     Tunable('PV_SCHAAL', 'pv_scale', 1, 0.5, 1.5),
     # Not in the reference script; the defaults keep its behaviour.
     Tunable('VOORSPELLING_VERTROUWEN', 'forecast_trust', 1, 0.5, 1),
+    Tunable('TERUGLEVERKOSTEN', 'feed_in_cost', 0, 0, 0.30),
+    Tunable('VOORZICHTIG', 'caution', 0, 0, 0.5),
+    Tunable('LADEN_AFBOUWEN_VANAF', 'charge_taper_from_pct', 100, 80, 100),
 )
 DAY_FACTOR_LIMITS = (0.6, 1.6)
 
@@ -83,6 +86,12 @@ class PlannerConfig:
     # 1 = use predicted prices as they are; lower pulls them towards their mean, so the plan bets less on
     # predicted peaks and dips (prices after the published day-ahead prices are uncertain)
     forecast_trust: float = 1
+    # EUR/kWh the supplier charges per exported kWh once net metering has ended (terugleverkosten)
+    feed_in_cost: float = 0
+    # weight of a pessimistic scenario (less solar, more consumption) in the forecast; 0 = off
+    caution: float = 0
+    # above this charge level the charge power drops linearly to a quarter at soc_max_pct; 100 = off
+    charge_taper_from_pct: float = 100
     day_factors: dict[str, float] = field(default_factory=dict)
 
     @property
@@ -130,7 +139,8 @@ def to_dict(config: PlannerConfig) -> dict[str, Any]:
 
 
 def from_dict(data: dict[str, Any]) -> PlannerConfig:
-    data = {k: v for k, v in data.items() if k != 'version'}
+    known = {f.name for f in fields(PlannerConfig)}
+    data = {k: v for k, v in data.items() if k in known}  # a field that no longer exists is ignored
     data['batteries'] = tuple(BatteryConfig(**b) for b in data.get('batteries', []))
     data['log_batteries'] = tuple(data.get('log_batteries', ('accu-1', 'accu-2')))
     return PlannerConfig(**data)
