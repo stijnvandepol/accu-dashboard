@@ -1,37 +1,120 @@
-// Test van Accu-Uitvoerder.js met een nagebootste Homey en container.
-const fs = require('fs');
-const code0 = fs.readFileSync(require('path').join(__dirname, '../../homey/Accu-Uitvoerder.js'), 'utf8');
-const V1 = 'homey-id-venus1', V2 = 'homey-id-venus2';
-async function run(naam, { url = 'http://c', antwoord, faalt, cache, soc = [50, 50], temp = 4, i = [1, 1, 1], net = 800 }) {
-  const code = code0.replace("const CONTAINER_URL = '';", `const CONTAINER_URL = '${url}';`);
-  const store = cache ? { uitvoerder_cache: cache } : {};
-  const caps = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { value: v }]));
-  const dev = {
-    [V1]: caps({ measure_battery: soc[0], measure_temperature: temp, measure_power_ongrid: 0, last_message_received: 10 }),
-    [V2]: caps({ measure_battery: soc[1], measure_temperature: temp, measure_power_ongrid: 0, last_message_received: 10 }),
-    'homey-id-p1': caps({ measure_power: net, 'measure_current.l1': i[0], 'measure_current.l2': i[1], 'measure_current.l3': i[2] }),
-  };
-  const kaarten = [];
-  const Homey = { devices: { getDevice: async ({ id }) => ({ capabilitiesObj: dev[id] || {} }) }, flow: { runFlowCardAction: async a => { kaarten.push(a.id.split(':').pop() + (a.args.power != null ? ' ' + a.args.power : a.args.text ? ' "' + a.args.text + '"' : '')); } } };
-  let verzoek = null;
-  const fetch = async (u, opt) => { verzoek = JSON.parse(opt.body); if (faalt) throw new Error('ECONNREFUSED'); return { ok: true, status: 200, json: async () => antwoord }; };
-  const global = { get: k => store[k], set: (k, v) => { store[k] = v; } };
-  const fn = new (Object.getPrototypeOf(async function () {}).constructor)('Homey', 'global', 'fetch', 'console', 'wait', code);
-  const res = await fn(Homey, global, fetch, { log: () => {} }, () => Promise.resolve());
-  console.log('== ' + naam + '\n   ' + res + '\n   kaarten: ' + kaarten.join(' | ') + (verzoek ? '\n   verzoek: ' + Object.keys(verzoek).join(',') + ' accus=' + verzoek.meting.accus.length : '') + (store.laadplan ? '\n   laadplan.regels: ' + (store.laadplan.regels || []).length : ''));
-  return store;
-}
+// Tests of homey/Accu-Uitvoerder.js with a fake Homey and a fake container.
+const assert = require('assert');
+const { runLink } = require('./harness');
+
+const V1 = 'homey-id-venus1', V2 = 'homey-id-venus2', P1 = 'homey-id-p1';
+const NOW = Date.parse('2026-12-09T09:31:12Z');
+const QUARTER = '2026-12-09T09:30';
+const UNTIL = '2026-12-09T09:47:00Z';
+
+const devices = ({ soc = [50, 50], temp = 4, amps = [1, 1, 1], net = 800, w = [0, 0] } = {}) => ({
+  [V1]: { measure_battery: soc[0], measure_temperature: temp, measure_power_ongrid: w[0], last_message_received: 10, 'meter_power.imported': 30.1 },
+  [V2]: { measure_battery: soc[1], measure_temperature: temp, measure_power_ongrid: w[1], last_message_received: 10 },
+  [P1]: { measure_power: net, 'measure_current.l1': amps[0], 'measure_current.l2': amps[1], 'measure_current.l3': amps[2], 'meter_power.consumed': 21400.5 },
+  'homey-id-pv-garage': { measure_power: 240 },
+});
+const command = (naam, actie, vermogen_w = 0) => ({ naam, actie, vermogen_w, geldig_tot: UNTIL, reden: 'test' });
+const answer = (opdrachten, extra = {}) => ({
+  v: 1, gemaakt: '2026-12-09T09:31:00Z', strategie: 'maximale_besparing', opdrachten, adviezen: [],
+  plan: [[QUARTER, 'LADEN', 2500, 40, 0.28, 600, 0, Object.fromEntries(opdrachten.map(o => [o.naam, o.actie]))], ['2026-12-09T09:45', 'VASTHOUDEN', 0, 45, 0.3, 600, 0]],
+  ...extra,
+});
+const ok = body => async () => ({ ok: true, status: 200, json: async () => body });
+const down = async () => { throw new Error('ECONNREFUSED'); };
+const cardsOf = r => r.cards.filter(c => c.id.includes('marstek')).map(c => c.id.split(':')[0].replace('homey-id-', '') + ' ' + c.id.split(':')[1].replace('marstek_', '') + (c.args.power != null ? ' ' + c.args.power : ''));
+const notices = r => r.cards.filter(c => c.id.includes('notification')).map(c => c.args.text);
+
+const normal = answer([command('accu-1', 'LADEN', 2500), command('accu-2', 'AUTO')]);
+const tests = {
+  async 'sends a protocol v1 request with logical names'() {
+    const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW });
+    const b = r.request.body;
+    assert.strictEqual(r.request.url, 'http://container/api/v1/stap');
+    assert.strictEqual(r.request.headers.Authorization, 'Bearer test');
+    assert.deepStrictEqual([b.v, b.kwartier, b.koppeling, b.historie], [1, QUARTER, 'homeyscript 1.0', null]);
+    assert.deepStrictEqual(b.meting.meter, { net_w: 800, afname_kwh: 21400.5, teruglevering_kwh: null, fasen_a: [1, 1, 1] });
+    assert.deepStrictEqual(b.meting.zon, [{ naam: 'zon-garage', w: 240 }, { naam: 'zon-huis', w: null }]);
+    assert.deepStrictEqual(b.meting.accus.map(a => a.naam), ['accu-1', 'accu-2']);
+    assert.strictEqual(b.meting.accus[0].geladen_kwh, 30.1);
+    assert.strictEqual(JSON.stringify(b).includes('homey-id'), false, 'no Homey ids leave Homey');
+  },
+  async 'executes the commands'() {
+    const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -2500', 'venus2 auto_mode']);
+    assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'LADEN', 'accu-2': 'AUTO' });
+    assert.strictEqual(r.store.laadplan.regels.length, 2);
+    assert.strictEqual(r.store.laadplan.actie, 'LADEN');
+  },
+  async 'sends the history once an hour'() {
+    const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: Date.parse('2026-12-09T09:05:00Z'), store: { accu_log: [[1]] } });
+    assert.deepStrictEqual(r.request.body.historie, { accu_log: [[1]] });
+  },
+  async 'fuse: charges with what is left, or holds'() {
+    let r = await runLink({ devices: devices({ amps: [15, 1, 1] }), fetch: ok(normal), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r)[0], 'venus1 passive_mode -1700');
+    r = await runLink({ devices: devices({ amps: [22, 1, 1] }), fetch: ok(normal), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r)[0], 'venus1 passive_mode 0');
+  },
+  async 'too cold: holds instead of charging'() {
+    const r = await runLink({ devices: devices({ temp: 0.5 }), fetch: ok(normal), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r)[0], 'venus1 passive_mode 0');
+  },
+  async 'reserve: does not discharge below the minimum'() {
+    const r = await runLink({ devices: devices({ soc: [30, 50] }), fetch: ok(answer([command('accu-1', 'AUTO'), command('accu-2', 'ONTLADEN', 2500)])), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode 2500']);
+  },
+  async 'unknown action becomes AUTO, power is capped'() {
+    const r = await runLink({ devices: devices(), fetch: ok(answer([command('accu-1', 'BOEM', 99999), command('accu-2', 'LADEN', 99999)])), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 passive_mode -2500']);
+  },
+  async 'AUTO is not repeated within the hour'() {
+    const r = await runLink({ devices: devices(), fetch: ok(answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')])), nowMs: NOW, store: { laadplan_actie: { 'accu-1': 'AUTO', [V2]: 'LADEN' } } });
+    assert.deepStrictEqual(cardsOf(r), ['venus2 auto_mode']);
+    assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'AUTO', 'accu-2': 'AUTO' });
+  },
+  async 'container down: uses the stored plan'() {
+    const cache = { t: NOW - 15 * 60000, antwoord: answer([command('accu-1', 'LADEN', 2500)], { plan: [[QUARTER, 'VASTHOUDEN', 0, 45, 0.3, 600, 0]] }) };
+    const r = await runLink({ devices: devices(), fetch: down, nowMs: NOW, store: { uitvoerder_cache: cache } });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode 0', 'venus2 passive_mode 0']);
+    assert.ok(notices(r)[0].includes('verder met het bewaarde plan'));
+  },
+  async 'container down and the stored plan too old: AUTO'() {
+    const cache = { t: NOW - 3 * 3600000, antwoord: answer([], { plan: [[QUARTER, 'LADEN', 0, 45, 0.3, 600, 0]] }) };
+    const r = await runLink({ devices: devices(), fetch: down, nowMs: NOW, store: { uitvoerder_cache: cache } });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 auto_mode']);
+    assert.ok(notices(r)[0].includes("accu's op AUTO"));
+  },
+  async 'error code, wrong version or expired commands: falls back'() {
+    const expired = answer([{ ...command('accu-1', 'LADEN', 2500), geldig_tot: '2026-12-09T09:00:00Z' }]);
+    for (const fetch of [async () => ({ ok: false, status: 503 }), ok({ ...normal, v: 2 }), ok({ hallo: 1 }), ok(expired)]) {
+      const r = await runLink({ devices: devices(), fetch, nowMs: NOW });
+      assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 auto_mode']);
+      assert.strictEqual(r.store.uitvoerder_cache, undefined);
+    }
+  },
+  async 'no container configured: AUTO without a notification'() {
+    const r = await runLink({ url: '', devices: devices(), fetch: down, nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 auto_mode']);
+    assert.deepStrictEqual(notices(r), []);
+    assert.strictEqual(r.request, null);
+  },
+  async 'one battery failing does not stop the other'() {
+    const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW });
+    assert.ok(r.summary.includes('accu-1 LADEN') && r.summary.includes('accu-2 AUTO'));
+  },
+  async 'warns when a battery did not charge as commanded'() {
+    const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
+    assert.ok(notices(r).some(t => t.includes('accu-1 laadt niet')));
+    assert.strictEqual(r.request.body.meting.accus[0].laatste_opdracht, 'LADEN');
+  },
+};
+
 (async () => {
-  const kw = new Date(Math.floor(Date.now() / 900000) * 900000).toISOString().slice(0, 16);
-  const plan = [[kw, 'LADEN', 2500, 40, 0.28, 600, 0, { [V1]: 'LADEN', [V2]: 'AUTO' }]];
-  const ok = { v: 2, gemaakt: new Date().toISOString(), opdrachten: [{ id: V1, actie: 'LADEN', vermogen_w: 2500 }, { id: V2, actie: 'AUTO', vermogen_w: 0 }], plan };
-  const s = await run('normaal', { antwoord: ok });
-  await run('zekering krap', { antwoord: ok, i: [20, 1, 1] });
-  await run('te koud', { antwoord: ok, temp: 0.5 });
-  await run('Venus1 op reserve, container zegt AUTO', { antwoord: { ...ok, opdrachten: [{ id: V1, actie: 'AUTO' }, { id: V2, actie: 'AUTO' }] }, soc: [30, 50] });
-  await run('onzin-actie en te hoog vermogen', { antwoord: { ...ok, opdrachten: [{ id: V1, actie: 'BOEM', vermogen_w: 99999 }, { id: V2, actie: 'LADEN', vermogen_w: 99999 }] } });
-  await run('container weg, cache vers', { faalt: true, cache: s.uitvoerder_cache });
-  await run('container weg, cache oud', { faalt: true, cache: { ...s.uitvoerder_cache, t: Date.now() - 3 * 3600000 } });
-  await run('geen container ingesteld', { url: '' });
-  await run('ongeldig antwoord', { antwoord: { hallo: 1 } });
+  let failed = 0;
+  for (const [name, test] of Object.entries(tests)) {
+    try { await test(); console.log('ok   ' + name); }
+    catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + e.message.split('\n').join('\n     ')); }
+  }
+  console.log(`${Object.keys(tests).length - failed}/${Object.keys(tests).length} passed`);
+  process.exit(failed ? 1 : 0);
 })();

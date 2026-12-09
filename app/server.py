@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from planner import __version__, shadow, sources
+from planner import __version__, control, shadow, sources
 from planner.timeutil import get_tz
 
 log = logging.getLogger('laadplanner')
@@ -227,6 +227,22 @@ SCHADUW_AAN = os.environ.get('DASHBOARD_SCHADUW', '1') != '0'
 _schaduw = shadow.ShadowWorker(lambda p: shadow.run(p, db, kv_lees, kv_zet, LAT, LON))
 
 
+# ---------------------------------------------------------------------
+# Sturen: de Homey-koppeling vraagt elk kwartier wat de accu's moeten doen (protocol v1)
+# ---------------------------------------------------------------------
+_bronnen = control.SourceRefresher(
+    lambda nu_ms, cfg: sources.refresh(nu_ms, cfg, shadow.DbCache(db, kv_lees, kv_zet)))
+
+
+def api_stap(p):
+    """Maakt het plan voor dit kwartier, bewaart meting en plan voor het dashboard en geeft de opdrachten terug."""
+    antwoord, pakket = control.step(p, db, kv_lees, kv_zet, _bronnen, LAT, LON)
+    verwerk(pakket)
+    with db() as con:
+        kv_zet(con, 'laatste_stap', antwoord['gemaakt'])
+    return antwoord
+
+
 def schaduw_plannen(p):
     """Laat de container zelf een plan maken voor dit pakket (op de achtergrond)."""
     if SCHADUW_AAN:
@@ -353,6 +369,7 @@ def api_health():
     with db() as con:
         laatste, _ = kv_lees(con, 'laatste_ontvangst')
         bronnen, _ = kv_lees(con, sources.STATUS_KEY, {})
+        laatste_stap, _ = kv_lees(con, 'laatste_stap')
         schaduw = con.execute('SELECT quarter, error FROM shadow ORDER BY quarter DESC LIMIT 1').fetchone()
     leeftijd = minuten_geleden(laatste)
     meldingen = []
@@ -368,6 +385,7 @@ def api_health():
     return {'ok': True, 'versie': __version__, 'status': 'waarschuwing' if meldingen else 'ok',
             'meldingen': meldingen, 'laatste_ontvangst': laatste, 'ontvangst_minuten_geleden': leeftijd,
             'schaduw': {'aan': SCHADUW_AAN, 'laatste_kwartier': schaduw['quarter'] if schaduw else None},
+            'sturing': {'laatste_plan': laatste_stap, 'minuten_geleden': minuten_geleden(laatste_stap)},
             'bronnen': bronnen}
 
 
@@ -411,6 +429,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def stap(self, p):
+        """Een fout geeft altijd een foutcode: de koppeling valt dan terug op haar bewaarde plan of op AUTO."""
+        try:
+            return self.stuur(200, api_stap(p))
+        except control.BadRequest as e:
+            return self.fout(400, str(e))
+        except control.NoPlan as e:
+            log.warning('geen plan voor de koppeling: %s', e)
+            return self.fout(503, f'geen plan: {e}')
+        except Exception:  # noqa: BLE001
+            log.exception('stap mislukt')
+            return self.fout(500, 'interne fout, zie het log van de container')
+
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
@@ -439,7 +470,8 @@ class Handler(BaseHTTPRequestHandler):
             self.stuur(200, f.read(), MIME.get(os.path.splitext(pad)[1], 'application/octet-stream'))
 
     def do_POST(self):
-        if urlparse(self.path).path != '/api/ingest':
+        pad = urlparse(self.path).path
+        if pad not in ('/api/ingest', '/api/v1/stap'):
             return self.stuur(404, {'fout': 'niet gevonden'})
         auth = self.headers.get('Authorization', '')
         if not TOKEN or not hmac.compare_digest(auth.encode(), ('Bearer ' + TOKEN).encode()):
@@ -458,6 +490,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.fout(400, 'geen geldige JSON')
         if not isinstance(p, dict):
             return self.fout(400, 'geen JSON-object')
+        if pad == '/api/v1/stap':
+            return self.stap(p)
         try:
             antwoord = verwerk(p)
         except (ValueError, TypeError, KeyError, AttributeError) as e:     # pakket klopt niet
