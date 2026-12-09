@@ -145,3 +145,13 @@ th.tekst, td.tekst { text-align: left; }
 @media (forced-colors: active) {
   .tegel, .kaart, .hero { border: 1px solid CanvasText; }
 }
+
+/* sturing: strategie en handmatig ingrijpen */
+.sturing { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; font-size: 14px; }
+.sturing label, .sturing-groep { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--inkt-2); }
+.sturing select { font: inherit; color: var(--inkt); background: var(--kaart); border: 1px solid var(--rand); border-radius: 6px; padding: 5px 8px; }
+.sturing .knop[aria-pressed="true"] { background: var(--inkt); color: var(--kaart); border-color: var(--inkt); }
+.sturing select[disabled] { opacity: .5; }
+
+/* een verborgen element blijft verborgen, ook als een klasse display zet */
+[hidden] { display: none !important; }

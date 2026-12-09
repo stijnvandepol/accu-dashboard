@@ -238,13 +238,47 @@ _bronnen = control.SourceRefresher(
     lambda nu_ms, cfg: sources.refresh(nu_ms, cfg, shadow.DbCache(db, kv_lees, kv_zet)))
 
 
-def api_stap(p):
-    """Maakt het plan voor dit kwartier, bewaart meting en plan voor het dashboard en geeft de opdrachten terug."""
-    antwoord, pakket = control.step(p, db, kv_lees, kv_zet, _bronnen, LAT, LON)
-    verwerk(pakket)
-    with db() as con:
-        kv_zet(con, 'laatste_stap', antwoord['gemaakt'])
+def api_stap(p, gemeten=True):
+    """Maakt het plan voor dit kwartier, bewaart meting en plan voor het dashboard en geeft de opdrachten terug.
+    gemeten=False: de meting is die van de vorige stap (bij een statusmelding) en wordt niet opnieuw bewaard."""
+    antwoord, pakket = control.step(p, db, kv_lees, kv_zet, _bronnen, LAT, LON, measured_now=gemeten)
+    if gemeten:
+        verwerk(pakket)
+        with db() as con:
+            kv_zet(con, 'laatste_stap', antwoord['gemaakt'])
     return antwoord
+
+
+STUURT_MAX_MIN = 20   # zo lang na de laatste stap geldt de container als degene die stuurt
+
+
+def api_status(p):
+    """Elke minuut van de koppeling: nieuwe opdrachten alleen als strategie of override veranderd is."""
+    return control.status(p, db, kv_lees, kv_zet, lambda verzoek: api_stap(verzoek, gemeten=False))
+
+
+def sturing_staat(con):
+    """Strategie en override, of het dashboard mag wijzigen, en of de container op dit moment stuurt."""
+    leeftijd = minuten_geleden(kv_lees(con, 'laatste_stap')[0])
+    return control.read_state(con, kv_lees) | {
+        'kan_wijzigen': bool(WACHTWOORD), 'stuurt': leeftijd is not None and leeftijd <= STUURT_MAX_MIN}
+
+
+def api_sturing():
+    with db() as con:
+        return sturing_staat(con)
+
+
+def api_sturing_zet(p):
+    """Strategie of handmatige override vanuit het dashboard."""
+    wijziging = {k: p[k] for k in ('strategie', 'override') if k in p}
+    if not wijziging:
+        raise control.BadRequest('geef strategie of override')
+    with db() as con:
+        control.set_state(con, kv_lees, kv_zet, wijziging, 'dashboard')
+        staat = sturing_staat(con)
+    log.info('sturing gewijzigd vanuit het dashboard: %s', wijziging)
+    return staat
 
 
 def schaduw_plannen(p):
@@ -433,17 +467,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def stap(self, p):
-        """Een fout geeft altijd een foutcode: de koppeling valt dan terug op haar bewaarde plan of op AUTO."""
+    def koppeling(self, functie, p):
+        """Verzoek van de Homey-koppeling. Een fout geeft altijd een foutcode: de koppeling valt dan terug
+        op haar bewaarde plan of op AUTO."""
         try:
-            return self.stuur(200, api_stap(p))
+            return self.stuur(200, functie(p))
         except control.BadRequest as e:
             return self.fout(400, str(e))
         except control.NoPlan as e:
             log.warning('geen plan voor de koppeling: %s', e)
             return self.fout(503, f'geen plan: {e}')
         except Exception:  # noqa: BLE001
-            log.exception('stap mislukt')
+            log.exception('verzoek van de koppeling mislukt')
             return self.fout(500, 'interne fout, zie het log van de container')
 
     def ingelogd(self):
@@ -484,6 +519,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_week())
             if u.path == '/api/model':
                 return self.stuur(200, api_model())
+            if u.path == '/api/sturing':
+                return self.stuur(200, api_sturing())
             if u.path == '/api/schaduw':
                 return self.stuur(200, api_schaduw())
             if u.path == '/health':
@@ -499,13 +536,8 @@ class Handler(BaseHTTPRequestHandler):
         with open(pad, 'rb') as f:
             self.stuur(200, f.read(), MIME.get(os.path.splitext(pad)[1], 'application/octet-stream'))
 
-    def do_POST(self):
-        pad = urlparse(self.path).path
-        if pad not in ('/api/ingest', '/api/v1/stap'):
-            return self.stuur(404, {'fout': 'niet gevonden'})
-        auth = self.headers.get('Authorization', '')
-        if not TOKEN or not hmac.compare_digest(auth.encode(), ('Bearer ' + TOKEN).encode()):
-            return self.stuur(401, {'fout': 'token klopt niet'})
+    def lees_json(self):
+        """Het JSON-object uit de body, of None nadat de foutmelding verstuurd is."""
         try:
             lengte = int(self.headers.get('Content-Length') or 0)
         except ValueError:
@@ -520,8 +552,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.fout(400, 'geen geldige JSON')
         if not isinstance(p, dict):
             return self.fout(400, 'geen JSON-object')
+        return p
+
+    def do_POST(self):
+        pad = urlparse(self.path).path
+        if pad == '/api/sturing':
+            return self.sturing()
+        if pad not in ('/api/ingest', '/api/v1/stap', '/api/v1/status'):
+            return self.stuur(404, {'fout': 'niet gevonden'})
+        auth = self.headers.get('Authorization', '')
+        if not TOKEN or not hmac.compare_digest(auth.encode(), ('Bearer ' + TOKEN).encode()):
+            return self.stuur(401, {'fout': 'token klopt niet'})
+        p = self.lees_json()
+        if p is None:
+            return None
         if pad == '/api/v1/stap':
-            return self.stap(p)
+            return self.koppeling(api_stap, p)
+        if pad == '/api/v1/status':
+            return self.koppeling(api_status, p)
         try:
             antwoord = verwerk(p)
         except (ValueError, TypeError, KeyError, AttributeError) as e:     # pakket klopt niet
@@ -532,6 +580,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.fout(500, 'interne fout, zie het log van de container')
         schaduw_plannen(p)
         return self.stuur(200, antwoord)
+
+    def sturing(self):
+        """Wijzigen vanuit het dashboard: alleen met het wachtwoord, en alleen vanaf de eigen pagina.
+        De eigen header kan een andere website niet meesturen, dus die kan niet stiekem iets instellen."""
+        if not WACHTWOORD:
+            return self.fout(403, 'stel DASHBOARD_WACHTWOORD in om vanuit het dashboard te kunnen sturen')
+        if not self.ingelogd():
+            return self.vraag_wachtwoord()
+        if self.headers.get('X-Laadplanner') != '1':
+            return self.fout(403, 'alleen vanuit het dashboard')
+        p = self.lees_json()
+        if p is None:
+            return None
+        try:
+            return self.stuur(200, api_sturing_zet(p))
+        except control.BadRequest as e:
+            return self.fout(400, str(e))
+        except Exception:  # noqa: BLE001
+            log.exception('sturing wijzigen mislukt')
+            return self.fout(500, 'interne fout, zie het log van de container')
 
 
 if __name__ == '__main__':

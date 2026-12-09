@@ -1,6 +1,7 @@
 """Control end to end: a v1 `stap` request over a real socket must give the commands the Homey script gave,
 and must leave the dashboard storage filled. Offline: prices and weather come from the seeded cache."""
 
+import base64
 import http.client
 import json
 import os
@@ -74,7 +75,9 @@ def offline():
     )
 
 
-class Step(unittest.TestCase):
+class ServerCase(unittest.TestCase):
+    """A running server on a free port, and a database prepared from a test case."""
+
     @classmethod
     def setUpClass(cls):
         server.init_db()
@@ -128,6 +131,8 @@ class Step(unittest.TestCase):
         finally:
             con.close()
 
+
+class Step(ServerCase):
     def run_fixture(self, name: str) -> tuple[dict, int, dict]:
         fixture = fa.load(name)
         self.prepare(fixture)
@@ -245,6 +250,169 @@ class Step(unittest.TestCase):
             self.assertEqual(con.getresponse().status, 401)
         finally:
             con.close()
+
+
+class ManualControl(ServerCase):
+    """Override and strategy from the dashboard and from Homey, and the status call that delivers them."""
+
+    NAME = 'nacht_goedkoop_laden'  # the plan itself says VASTHOUDEN here
+
+    def setUp(self):
+        self.fixture = fa.load(self.NAME)
+        self.prepare(self.fixture)
+        self.now = fa.parse_iso(self.fixture['invoer']['nu'])
+        with server.db() as con:
+            con.execute(
+                "DELETE FROM kv WHERE k IN ('override', 'control_pending', 'last_measurement', 'homey_override')"
+            )
+
+    def until(self, minutes: int) -> str:
+        return format_minute(self.now + minutes * 60_000) + ':00Z'
+
+    def call(self, path: str, body: dict, headers: dict | None = None, password: str = 'geheim') -> tuple[int, dict]:
+        con = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=10)
+        try:
+            with (
+                offline(),
+                mock.patch.object(control, '_now_ms', return_value=self.now),
+                mock.patch.object(sources.log, 'warning'),
+                mock.patch.object(server, 'WACHTWOORD', password),
+            ):
+                con.request('POST', path, json.dumps(body).encode(), headers or {'Authorization': 'Bearer test'})
+                answer = con.getresponse()
+                text = answer.read()
+                return answer.status, json.loads(text) if text.startswith(b'{') else {}
+        finally:
+            con.close()
+
+    def dashboard(self, body: dict, **kwargs) -> tuple[int, dict]:
+        login = 'Basic ' + base64.b64encode(b'ik:geheim').decode()
+        return self.call('/api/sturing', body, {'Authorization': login, 'X-Laadplanner': '1'}, **kwargs)
+
+    def step(self) -> dict:
+        status, answer = self.call('/api/v1/stap', step_request(self.fixture))
+        self.assertEqual(status, 200, answer)
+        return answer
+
+    def status(self, **extra) -> dict:
+        status, answer = self.call(
+            '/api/v1/status', {'v': 1, 't': self.fixture['invoer']['nu'], 'koppeling': 'test'} | extra
+        )
+        self.assertEqual(status, 200, answer)
+        return answer
+
+    def test_override_from_the_dashboard_reaches_the_link_at_the_next_status(self):
+        self.assertEqual({o['actie'] for o in self.step()['opdrachten']}, {'VASTHOUDEN'})
+        self.assertEqual(self.status(), {'opdrachten': None})  # nothing changed
+        status, state = self.dashboard({'override': {'actie': 'LADEN', 'tot': self.until(120)}})
+        self.assertEqual((status, state['override']['actie'], state['override']['bron']), (200, 'LADEN', 'dashboard'))
+        answer = self.status()
+        self.assertEqual({o['actie'] for o in answer['opdrachten']}, {'LADEN'})
+        self.assertIn('handmatig', answer['opdrachten'][0]['reden'])
+        self.assertEqual(self.status(), {'opdrachten': None})  # delivered once
+        self.assertEqual(self.step()['plan'][0][1], 'LADEN')  # and it stays in force at the next quarter
+
+    def test_override_ends_by_itself_and_can_be_withdrawn(self):
+        self.dashboard({'override': {'actie': 'LADEN', 'tot': self.until(30)}})
+        self.assertEqual(self.step()['override']['actie'], 'LADEN')
+        self.now += 31 * 60_000
+        self.fixture['invoer']['nu'] = format_minute(self.now) + ':00Z'
+        self.assertIsNone(self.step()['override'])
+        self.now -= 31 * 60_000
+        self.fixture['invoer']['nu'] = format_minute(self.now) + ':00Z'
+        self.assertEqual(self.dashboard({'override': None})[1]['override'], None)
+        self.assertEqual({o['actie'] for o in self.step()['opdrachten']}, {'VASTHOUDEN'})
+
+    def test_safety_still_applies_to_an_override(self):
+        fixture = fa.load('te_koud')
+        self.fixture = fixture
+        self.prepare(fixture)
+        self.now = fa.parse_iso(fixture['invoer']['nu'])
+        self.dashboard({'override': {'actie': 'LADEN', 'tot': self.until(60)}})
+        commands = self.step()['opdrachten']
+        self.assertTrue(any(c['actie'] == 'VASTHOUDEN' and 'te koud' in c['reden'] for c in commands), commands)
+
+    def test_override_from_homey(self):
+        self.step()
+        answer = self.status(override={'actie': 'LADEN', 'tot': self.until(60), 'bron': 'homey'})
+        self.assertEqual(({o['actie'] for o in answer['opdrachten']}, answer['override']['bron']), ({'LADEN'}, 'homey'))
+        self.assertEqual(self.status(override={'actie': 'LADEN', 'tot': self.until(60)}), {'opdrachten': None})
+        answer = self.status()  # no longer sent: withdrawn in Homey
+        self.assertEqual(({o['actie'] for o in answer['opdrachten']}, answer['override']), ({'VASTHOUDEN'}, None))
+
+    def test_dashboard_ends_a_homey_override_for_good(self):
+        """Homey repeats its override every minute; ending it in the dashboard must stick."""
+        from_homey = {'actie': 'LADEN', 'tot': self.until(60), 'bron': 'homey'}
+        self.step()
+        self.assertEqual({o['actie'] for o in self.status(override=from_homey)['opdrachten']}, {'LADEN'})
+        self.assertIsNone(self.dashboard({'override': None})[1]['override'])
+        self.assertEqual({o['actie'] for o in self.status(override=from_homey)['opdrachten']}, {'VASTHOUDEN'})
+        self.assertEqual(self.status(override=from_homey), {'opdrachten': None})
+        self.assertIsNone(self.step()['override'])
+        changed = from_homey | {'actie': 'AUTO'}  # a new override from Homey does count again
+        self.assertEqual({o['actie'] for o in self.status(override=changed)['opdrachten']}, {'AUTO'})
+
+    def test_status_does_not_keep_an_old_measurement_alive(self):
+        self.step()
+        with server.db() as con:
+            rows = con.execute('SELECT COUNT(*) FROM kwartier').fetchone()[0]
+        self.now += 12 * 60_000
+        self.dashboard({'override': {'actie': 'LADEN', 'tot': self.until(60)}})
+        self.assertIsNotNone(self.status()['opdrachten'])
+        with server.db() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM kwartier').fetchone()[0], rows)  # no new reading
+        self.now += 12 * 60_000  # 24 minutes after the measurement
+        self.dashboard({'override': None})
+        self.assertEqual(self.status(), {'opdrachten': None})
+
+    def test_status_with_a_malformed_override(self):
+        status, answer = self.call('/api/v1/status', {'v': 1, 't': 'x', 'override': 'LADEN'})
+        self.assertEqual((status, 'object' in answer['fout']), (400, True))
+        self.assertEqual(self.status(override={'actie': 'BOEM', 'tot': self.until(5)}), {'opdrachten': None})
+
+    def test_dashboard_tells_whether_the_container_is_in_control(self):
+        with server.db() as con:
+            con.execute("DELETE FROM kv WHERE k = 'laatste_stap'")
+            self.assertFalse(server.sturing_staat(con)['stuurt'])
+            server.kv_zet(con, 'laatste_stap', server.datetime.now(server.timezone.utc).isoformat())
+            self.assertTrue(server.sturing_staat(con)['stuurt'])
+
+    def test_strategy_from_the_dashboard(self):
+        self.fixture = fa.load('winter_avondpiek_middag')
+        self.prepare(self.fixture)
+        self.now = fa.parse_iso(self.fixture['invoer']['nu'])
+        self.assertEqual({o['actie'] for o in self.step()['opdrachten']}, {'LADEN'})
+        self.assertEqual(self.dashboard({'strategie': 'nul_op_de_meter'})[1]['strategie'], 'nul_op_de_meter')
+        self.assertEqual({o['actie'] for o in self.status()['opdrachten']}, {'AUTO'})
+        self.dashboard({'strategie': 'maximale_besparing'})
+
+    def test_status_without_a_recent_measurement_waits_for_the_next_step(self):
+        self.dashboard({'override': {'actie': 'LADEN', 'tot': self.until(60)}})
+        self.assertEqual(self.status(), {'opdrachten': None})
+
+    def test_dashboard_changes_need_the_password_and_the_page(self):
+        body = {'override': {'actie': 'LADEN', 'tot': self.until(60)}}
+        login = 'Basic ' + base64.b64encode(b'ik:geheim').decode()
+        self.assertEqual(self.dashboard(body, password='')[0], 403)  # no password configured: read only
+        self.assertEqual(self.call('/api/sturing', body, {'X-Laadplanner': '1'})[0], 401)
+        self.assertEqual(
+            self.call('/api/sturing', body, {'Authorization': 'Bearer test', 'X-Laadplanner': '1'})[0], 401
+        )
+        self.assertEqual(self.call('/api/sturing', body, {'Authorization': login})[0], 403)  # not from the page
+        for bad in (
+            {'override': {'actie': 'ONTLADEN', 'tot': self.until(60)}},
+            {'override': {'actie': 'LADEN', 'tot': self.until(-5)}},
+            {'override': 'LADEN'},
+            {'strategie': 'gokken'},
+            {},
+        ):
+            self.assertEqual(self.dashboard(bad)[0], 400, bad)
+        with server.db() as con:
+            self.assertIsNone(control.read_state(con, server.kv_lees, self.now)['override'])
+
+    def test_override_is_limited_to_a_day(self):
+        _, state = self.dashboard({'override': {'actie': 'AUTO', 'tot': self.until(60 * 24 * 30)}})
+        self.assertEqual(state['override']['tot'], self.until(60 * 24))
 
 
 class Refresher(unittest.TestCase):

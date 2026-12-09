@@ -28,6 +28,11 @@ MAX_CLOCK_DIFFERENCE_MS = 5 * 60_000
 REFRESH_WAIT_S = 2.0  # how long a step waits for fresh prices and weather before planning from the cache
 STRATEGY_SAVINGS = 'maximale_besparing'
 STRATEGY_ZERO = 'nul_op_de_meter'
+STRATEGIES = (STRATEGY_SAVINGS, STRATEGY_ZERO)
+OVERRIDE_ACTIONS = ('AUTO', 'VASTHOUDEN', 'LADEN')
+OVERRIDE_MAX_MS = 24 * 3_600_000
+OVERRIDE_SOURCES = ('dashboard', 'homey')
+STORED_MEASUREMENT_MAX_MS = 20 * 60_000  # a status call may reuse the last quarter's measurement this long
 ACTIONS = ('AUTO', 'VASTHOUDEN', 'LADEN', 'ONTLADEN')
 
 
@@ -73,6 +78,54 @@ def _now_ms() -> int:
 
 def _number(value: Any) -> float | None:
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+# ---------------------------------------------------------------------------
+# Manual control: strategy and override
+# ---------------------------------------------------------------------------
+def _valid_override(value: Any, now: int) -> dict[str, str] | None:
+    """An override as stored: action, end time and who set it; None when absent, invalid or expired."""
+    if not isinstance(value, dict) or value.get('actie') not in OVERRIDE_ACTIONS:
+        return None
+    try:
+        until = parse_iso(value['tot'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if until <= now:
+        return None
+    until = min(until, now + OVERRIDE_MAX_MS)
+    source = value.get('bron') if value.get('bron') in OVERRIDE_SOURCES else 'dashboard'
+    return {'actie': value['actie'], 'tot': format_minute(until) + ':00Z', 'bron': source}
+
+
+def read_state(con: Any, kv_read: KvRead, now: int | None = None) -> dict[str, Any]:
+    """Strategy and the override that applies now."""
+    strategy = kv_read(con, 'strategy')[0]
+    return {
+        'strategie': strategy if strategy in STRATEGIES else STRATEGY_SAVINGS,
+        'override': _valid_override(kv_read(con, 'override')[0], _now_ms() if now is None else now),
+    }
+
+
+def set_state(con: Any, kv_read: KvRead, kv_write: KvWrite, change: dict, source: str) -> dict[str, Any]:
+    """Applies a change from the dashboard or Homey: {'strategie': ...} and/or {'override': {...} or None}.
+    Marks it as pending, so the link gets new commands at its next status call."""
+    now = _now_ms()
+    if 'strategie' in change:
+        if change['strategie'] not in STRATEGIES:
+            raise BadRequest(f'onbekende strategie, kies uit {", ".join(STRATEGIES)}')
+        kv_write(con, 'strategy', change['strategie'])
+    if 'override' in change:
+        override = change['override']
+        if override is not None:
+            override = _valid_override({**override, 'bron': source} if isinstance(override, dict) else None, now)
+            if override is None:
+                raise BadRequest(
+                    f'override klopt niet: actie uit {", ".join(OVERRIDE_ACTIONS)} en een eindtijd in de toekomst'
+                )
+        kv_write(con, 'override', override)
+    kv_write(con, 'control_pending', True)
+    return read_state(con, kv_read, now)
 
 
 def _parse(request: dict) -> tuple[int, str, dict]:
@@ -251,22 +304,82 @@ def step(
     refresher: SourceRefresher,
     latitude: float,
     longitude: float,
+    measured_now: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """One quarter: returns (answer for the link, packet for the dashboard storage).
-    Raises BadRequest or NoPlan; the link then falls back."""
+    Raises BadRequest or NoPlan; the link then falls back.
+    measured_now=False: the measurement is a replay of the last step (status call), so it is not kept as new."""
     now, quarter, measurement = _parse(request)
     with connect() as con:
         cfg = load_config(con, kv_read, kv_write, latitude, longitude)
         cfg = cfg.with_overrides(kv_read(con, 'config')[0])  # settings last tuned by the weekly review
-        strategy = kv_read(con, 'strategy')[0] or STRATEGY_SAVINGS
+        state = read_state(con, kv_read, now)
         history, solar_log = _history(con, quarter)
+        kv_write(con, 'control_pending', False)  # this answer carries the current strategy and override
+        if measured_now:
+            kv_write(con, 'last_measurement', {'t': now, 'meting': measurement})
+    strategy, override = state['strategie'], state['override']
     refresher.refresh(now, cfg, REFRESH_WAIT_S)
     cache = DbCache(connect, kv_read, kv_write)
     try:
-        result = make_plan(_plan_input(now, measurement, cfg, history, solar_log, cache))
+        plan_input = _plan_input(now, measurement, cfg, history, solar_log, cache)
+        if override:
+            plan_input = replace(plan_input, forced_action=override['actie'])
+        result = make_plan(plan_input)
     except PlanError as e:
         raise NoPlan(str(e)) from e
-    if strategy == STRATEGY_ZERO:
+    if override:
+        reason = f'handmatig tot {override["tot"][11:16]} UTC ({override["bron"]})'
+        result = replace(result, commands=[replace(c, reason=c.reason or reason) for c in result.commands])
+    elif strategy == STRATEGY_ZERO:
         result = _zero_on_the_meter(result)
     link = str(request.get('koppeling') or 'onbekende koppeling')[:40]
-    return _response(now, cfg, strategy, result), _storage_packet(now, quarter, request, cfg, result, link)
+    answer = _response(now, cfg, strategy, result) | {'override': override}
+    return answer, _storage_packet(now, quarter, request, cfg, result, link)
+
+
+def status(
+    request: dict,
+    connect: Connect,
+    kv_read: KvRead,
+    kv_write: KvWrite,
+    replay_step: Callable[[dict], dict[str, Any]],
+) -> dict[str, Any]:
+    """The link's status call (every minute): takes over an override set in Homey, and returns new commands
+    only when the strategy or override changed since the last answer. The commands are computed from the
+    measurement of the last step; if that is too old, the next step brings them."""
+    if request.get('v') != PROTOCOL_VERSION:
+        raise BadRequest(f'versie {request.get("v")!r} wordt niet ondersteund, verwacht {PROTOCOL_VERSION}')
+    sent = request.get('override')
+    if sent is not None and not isinstance(sent, dict):
+        raise BadRequest('override moet een object zijn')
+    now = _now_ms()
+    with connect() as con:
+        # Homey repeats its override every minute. Only a change in what Homey sends counts, so an override
+        # that was ended or replaced in the dashboard is not put back by the next repeat.
+        sent = {'actie': sent.get('actie'), 'tot': sent.get('tot')} if sent else None
+        if sent != kv_read(con, 'homey_override')[0]:
+            kv_write(con, 'homey_override', sent)
+            current = read_state(con, kv_read, now)['override']
+            from_homey = _valid_override({**sent, 'bron': 'homey'}, now) if sent else None
+            if from_homey:
+                kv_write(con, 'override', from_homey)
+                kv_write(con, 'control_pending', True)
+            elif current and current['bron'] == 'homey':
+                kv_write(con, 'override', None)  # withdrawn or expired in Homey
+                kv_write(con, 'control_pending', True)
+        pending = bool(kv_read(con, 'control_pending')[0])
+        stored = kv_read(con, 'last_measurement')[0]
+    if not pending or not isinstance(stored, dict) or now - stored.get('t', 0) > STORED_MEASUREMENT_MAX_MS:
+        return {'opdrachten': None}
+    answer = replay_step(
+        {
+            'v': PROTOCOL_VERSION,
+            't': format_minute(now) + ':00Z',
+            'kwartier': format_minute(now // QUARTER_MS * QUARTER_MS),
+            'koppeling': request.get('koppeling'),
+            'meting': stored['meting'],
+            'historie': None,
+        }
+    )
+    return {'opdrachten': answer['opdrachten'], 'override': answer['override'], 'strategie': answer['strategie']}
