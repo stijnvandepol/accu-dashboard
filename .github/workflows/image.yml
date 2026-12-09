@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Tests
+        run: |
+          python -m unittest discover -s tests
+          node tests/homey/test_uitvoerder.js
+
       - name: Syntaxcontrole
         run: |
           python -m py_compile app/server.py
