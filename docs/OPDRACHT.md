@@ -183,8 +183,10 @@ Stand na 0.5.0: punt 2, 3 en 4 zijn gebouwd, plus het scorelog in de container. 
   Homey praat; de Claude-aanroep gaat met de standaardbibliotheek (geen SDK), omdat de container geen
   afhankelijkheden heeft;
 - punt 4: het temperatuurmodel wordt alleen gebruikt als het op de eigen historie beter voorspelt dan het uurprofiel;
-- punt 1 (setup-wizard, instellingenscherm, export/import, voorbeeldprofielen) staat nog open. Het logboek van
-  wijzigingen bestaat al (`config_log`).
+- punt 1: sinds 0.6.0 zijn er het instellingenscherm, het logboek, export/import en de twee voorbeeldprofielen.
+  Nog open: de wizard in stappen bij de eerste start, het genereren van het Homey-script met token en namen, zon per
+  dakvlak, en het energiecontract (andere prijsbron of vast tarief; dat hoort bij de tweede prijsbron van fase 4).
+  Er passen hooguit twee accu's in een profiel, omdat de historie twee accukolommen heeft.
 
 **Fase 4: klaar voor anderen.**
 1. Repo openbaar maken (na akkoord van de eigenaar): licentie, README voor nieuwe gebruikers, voorbeeldconfiguraties,

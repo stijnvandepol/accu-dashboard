@@ -312,6 +312,10 @@
     VERBRUIK_FACTOR: ['1', 'schaal op de verbruiksvoorspelling'],
     PV_SCHAAL: ['1', 'schaal op de zonvoorspelling'],
     KOUD_STOP: ['1', 'accutemperatuur (°C) waaronder niet van het net geladen wordt'],
+    VOORSPELLING_VERTROUWEN: ['1', 'hoe zwaar voorspelde prijzen meetellen; lager = minder gokken op voorspelde pieken en dalen'],
+    TERUGLEVERKOSTEN: ['0', 'wat de leverancier rekent per teruggeleverde kWh na het einde van salderen (€)'],
+    VOORZICHTIG: ['0', 'gewicht van een somber scenario (minder zon, meer verbruik); 0 = uit'],
+    LADEN_AFBOUWEN_VANAF: ['100', 'laadniveau (%) waarboven het laadvermogen afneemt; 100 = uit'],
   };
   async function laadModel() {
     const d = await haal('/api/model');
@@ -382,6 +386,95 @@
     } finally { knop.disabled = false; knop.textContent = 'Nu draaien'; }
   });
 
+  // ---------- instellingen ----------
+  const el = (soort, eigenschappen, ...kinderen) => { const e = Object.assign(document.createElement(soort), eigenschappen || {}); e.append(...kinderen); return e; };
+  const getalVeld = (naam, waarde, min, max) => el('input', { type: 'number', name: naam, value: waarde, min, max, step: 'any', required: true });
+  let instStand = null;
+  function accuRij(b, velden) {
+    const rij = el('tr', { className: 'accu' },
+      el('td', {}, el('input', { type: 'text', name: 'name', value: b.name, pattern: '[a-z0-9][a-z0-9\\-]{0,29}', required: true, size: 10 })),
+      ...Object.keys(velden).map(k => el('td', {}, getalVeld(k, b[k], velden[k].min, velden[k].max))),
+      el('td', {}, el('input', { type: 'checkbox', name: 'controlled', checked: b.controlled !== false, ariaLabel: 'Doet mee in het plan' })),
+      el('td', {}, el('button', { type: 'button', className: 'knop', textContent: 'Verwijderen', onclick: () => { rij.remove(); accuKnoppen(); } })));
+    return rij;
+  }
+  function accuKnoppen() {
+    const n = document.querySelectorAll('#inst-accus tr.accu').length, mag = instStand && instStand.kan_wijzigen;
+    $('inst-accu-erbij').disabled = !mag || n >= instStand.velden.max_accus;
+    document.querySelectorAll('#inst-accus tr.accu button').forEach(b => { b.disabled = !mag || n <= 1; });
+  }
+  function toonInstellingen(d) {
+    instStand = d;
+    const p = d.profiel, v = d.velden;
+    $('inst-melding').textContent = !d.kan_wijzigen ? 'Alleen lezen. Stel DASHBOARD_WACHTWOORD in om hier instellingen te wijzigen.'
+      : !d.bevestigd ? 'Eerste keer: dit is het referentiehuis. Loop de gegevens na, of laad onderaan een voorbeeld, en kies Opslaan. De logische namen van de accu\'s (zoals accu-1) moeten gelijk zijn aan die in het script Accu-Uitvoerder.' : '';
+    $('inst-accus').replaceChildren(
+      el('thead', {}, el('tr', {}, ...['Naam', ...Object.values(v.accu).map(x => x.label), 'In het plan', ''].map(t => el('th', { textContent: t })))),
+      el('tbody', {}, ...p.batteries.map(b => accuRij(b, v.accu))));
+    $('inst-profiel').replaceChildren(
+      ...Object.keys(v.getallen).map(k => el('label', {}, v.getallen[k].label, getalVeld(k, p[k], v.getallen[k].min, v.getallen[k].max))),
+      el('label', {}, 'Tijdzone', el('input', { type: 'text', name: 'timezone', value: p.timezone, required: true })),
+      el('label', {}, 'Salderen eindigt op', el('input', { type: 'date', name: 'net_metering_until', value: p.net_metering_until.slice(0, 10), required: true })),
+      ...Object.keys(v.vinkjes).map(k => el('label', { className: 'vinkje' }, el('input', { type: 'checkbox', name: k, checked: !!p[k] }), v.vinkjes[k])));
+    $('inst-planner').replaceChildren(
+      el('thead', {}, el('tr', {}, ...['Instelling', 'Waarde', 'Standaard', 'Bereik', 'Betekenis'].map(t => el('th', { textContent: t })))),
+      el('tbody', {}, ...d.instellingen.map(t => el('tr', {},
+        el('td', { className: 'tekst', textContent: t.naam }),
+        el('td', {}, getalVeld('t:' + t.naam, t.waarde, t.min, t.max)),
+        el('td', { textContent: nl(t.standaard, 3) }), el('td', { textContent: nl(t.min, 2) + ' – ' + nl(t.max, 2) }),
+        el('td', { className: 'uitleg', textContent: (UITLEG[t.naam] || ['', ''])[1] })))));
+    $('inst-voorbeeld').replaceChildren(...d.voorbeelden.map(x => el('option', { value: x.id, textContent: x.naam })));
+    const beschrijf = () => { const x = d.voorbeelden.find(y => y.id === $('inst-voorbeeld').value); $('inst-voorbeeld-tekst').textContent = x ? x.beschrijving + ' Laden vervangt je huidige profiel en planner-instellingen.' : ''; };
+    $('inst-voorbeeld').onchange = beschrijf; beschrijf();
+    const toon = x => x == null ? 'standaard' : typeof x === 'object' ? JSON.stringify(x) : String(x);
+    const logboek = (d.logboek || []).slice().reverse();
+    $('inst-logboek').replaceChildren(logboek.length ? G.tabel(['Wanneer', 'Door', 'Wijziging', 'Waarom'], logboek.map(r => [
+      G.fDagUur.format(new Date(r.t)), r.wie, Object.keys(r.wijzigingen).map(k => k + ': ' + toon(r.wijzigingen[k].oud) + ' → ' + toon(r.wijzigingen[k].nieuw)).join('; '), r.waarom || ''])) : el('p', { className: 'kaart-sub', textContent: 'Nog geen wijzigingen.' }));
+    document.querySelectorAll('#tab-instellingen input, #tab-instellingen select, #tab-instellingen button').forEach(e => { e.disabled = !d.kan_wijzigen; });
+    document.querySelector('label.knop:has(#inst-import)').hidden = !d.kan_wijzigen;
+    accuKnoppen();
+  }
+  async function laadInstellingen() { toonInstellingen(await haal('/api/instellingen')); $('inst-status').textContent = ''; }
+  async function zetInstellingen(wijziging, klaar) {
+    const r = await fetch('/api/instellingen', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Laadplanner': '1' }, body: JSON.stringify(wijziging) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { $('inst-status').textContent = 'Niet opgeslagen: ' + (d.fout || 'server gaf ' + r.status); return; }
+    toonInstellingen(d);
+    $('inst-status').textContent = klaar + ' Het geldt vanaf het volgende plan.';
+  }
+  $('inst-accu-erbij').addEventListener('click', () => {
+    const n = document.querySelectorAll('#inst-accus tr.accu').length + 1;
+    $('inst-accus').querySelector('tbody').append(accuRij({ name: 'accu-' + n, min_pct: 12, capacity_kwh: 5.12, max_w: 2500, controlled: true }, instStand.velden.accu));
+    accuKnoppen();
+  });
+  $('inst-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const getal = i => Number(i.value);
+    const profiel = { timezone: e.target.elements.timezone.value.trim(), net_metering_until: e.target.elements.net_metering_until.value + 'T00:00:00' };
+    for (const k of Object.keys(instStand.velden.getallen)) profiel[k] = getal(e.target.elements[k]);
+    for (const k of Object.keys(instStand.velden.vinkjes)) profiel[k] = e.target.elements[k].checked;
+    profiel.batteries = [...document.querySelectorAll('#inst-accus tr.accu')].map(rij => {
+      const b = { name: rij.querySelector('[name=name]').value.trim(), controlled: rij.querySelector('[name=controlled]').checked };
+      for (const k of Object.keys(instStand.velden.accu)) b[k] = getal(rij.querySelector('[name=' + k + ']'));
+      return b;
+    });
+    // alleen planner-instellingen meesturen die je veranderd hebt, zodat de rest bijgesteld kan blijven worden
+    const instellingen = {};
+    for (const t of instStand.instellingen) { const w = getal(e.target.elements['t:' + t.naam]); if (w !== t.waarde) instellingen[t.naam] = w; }
+    zetInstellingen({ profiel, instellingen, bevestigd: true }, 'Opgeslagen.');
+  });
+  $('inst-voorbeeld-laad').addEventListener('click', () => {
+    if (confirm('Het voorbeeld vervangt je huidige profiel en planner-instellingen. Doorgaan?')) zetInstellingen({ voorbeeld: $('inst-voorbeeld').value }, 'Voorbeeld geladen.');
+  });
+  $('inst-import').addEventListener('change', async e => {
+    const bestand = e.target.files[0];
+    e.target.value = '';
+    if (!bestand) return;
+    let data;
+    try { data = JSON.parse(await bestand.text()); } catch (fout) { $('inst-status').textContent = 'Niet geïmporteerd: het bestand is geen geldige JSON.'; return; }
+    if (confirm('De import vervangt je huidige profiel en planner-instellingen. Doorgaan?')) zetInstellingen({ importeer: data }, 'Geïmporteerd.');
+  });
+
   // ---------- sturing: strategie en handmatig ingrijpen ----------
   const ACTIE_NAAM = { LADEN: 'laden', VASTHOUDEN: 'vasthouden', AUTO: 'nul op de meter' };
   function toonSturing(d) {
@@ -411,7 +504,7 @@
     zetSturing({ override: { actie: b.dataset.override, tot: new Date(Date.now() + Number($('sturing-duur').value) * 60000).toISOString() } })));
 
   // ---------- tabs en verversen ----------
-  const LADERS = { nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: laadWeek, model: async () => { await laadModel(); await laadSchaduw().catch(() => {}); } };
+  const LADERS = { nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: laadWeek, instellingen: laadInstellingen, model: async () => { await laadModel(); await laadSchaduw().catch(() => {}); } };
   let actief = 'nu';
   async function toon(tab) {
     actief = tab;
@@ -439,5 +532,5 @@
   };
   window.addEventListener('hashchange', () => { const h = uitAdres(); if (h !== actief || h === 'dag') toon(h); });
   toon(uitAdres());
-  setInterval(() => { if (!document.hidden && actief !== 'model') toon(actief); }, 60000);
+  setInterval(() => { if (!document.hidden && actief !== 'model' && actief !== 'instellingen') toon(actief); }, 60000);
 })();
