@@ -12,6 +12,8 @@ het plan, voorspeld tegenover werkelijk, per dag en per week.
 Tijden worden opgeslagen in UTC als 'JJJJ-MM-DDTUU:MM' (begin van het kwartier).
 """
 
+import base64
+import binascii
 import hmac
 import json
 import logging
@@ -33,6 +35,8 @@ log = logging.getLogger('laadplanner')
 # Instellingen
 # ---------------------------------------------------------------------
 TOKEN = os.environ.get('DASHBOARD_TOKEN', '')
+# wachtwoord voor het dashboard (de browser vraagt erom); leeg = iedereen op het netwerk kan meekijken
+WACHTWOORD = os.environ.get('DASHBOARD_WACHTWOORD', '')
 DB_PAD = os.environ.get('DASHBOARD_DB', '/data/accu.db')
 POORT = int(os.environ.get('DASHBOARD_PORT', '8080'))
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
@@ -442,9 +446,35 @@ class Handler(BaseHTTPRequestHandler):
             log.exception('stap mislukt')
             return self.fout(500, 'interne fout, zie het log van de container')
 
+    def ingelogd(self):
+        """Vraagt een wachtwoord als DASHBOARD_WACHTWOORD gezet is (HTTP Basic; de naam maakt niet uit)."""
+        if not WACHTWOORD:
+            return True
+        soort, _, waarde = self.headers.get('Authorization', '').partition(' ')
+        if soort.lower() != 'basic':
+            return False
+        try:
+            _naam, _, wachtwoord = base64.b64decode(waarde, validate=True).decode('utf-8').partition(':')
+        except (binascii.Error, UnicodeDecodeError):
+            return False
+        return hmac.compare_digest(wachtwoord.encode(), WACHTWOORD.encode())
+
+    def vraag_wachtwoord(self):
+        body = b'Wachtwoord nodig'
+        self.send_response(401)
+        self.send_header('WWW-Authenticate', 'Basic realm="Laadplanner", charset="UTF-8"')
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        # /health blijft open: de healthcheck van Docker heeft geen wachtwoord
+        if u.path != '/health' and not self.ingelogd():
+            return self.vraag_wachtwoord()
         try:
             if u.path == '/api/nu':
                 return self.stuur(200, api_nu())
@@ -507,6 +537,8 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == '__main__':
     logging.basicConfig(level=os.environ.get('DASHBOARD_LOGNIVEAU', 'INFO').upper(),
                         format='%(asctime)s %(levelname)-7s %(name)s: %(message)s')
+    if not WACHTWOORD:
+        log.info('DASHBOARD_WACHTWOORD is leeg: het dashboard is zonder wachtwoord te lezen')
     if not TOKEN:
         log.warning('DASHBOARD_TOKEN is leeg, Homey kan dan niets aanleveren')
     init_db()

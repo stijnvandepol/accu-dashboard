@@ -19,6 +19,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
   working after the switch. `/health` reports the age of the last plan (`sturing`).
 - Strategy `nul_op_de_meter` (batteries only follow the meter); for now only settable in the database.
 - README: how to switch to the container and how to roll back.
+- Optional password on the dashboard (`DASHBOARD_WACHTWOORD`); `/health` stays open.
 - `/health` reports how long ago Homey last sent data, the state of the price and weather sources and the latest
   shadow plan; `status` is `waarschuwing` when something needs attention (HTTP stays 200 while the database works).
 - The shadow mode card shows when a price or weather source is unreachable.
