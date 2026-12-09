@@ -1,4 +1,4 @@
-# Accu-dashboard
+# Laadplanner
 
 Dashboard voor de Homey-Laadplanner: het plan voor de komende 72 uur, voorspeld tegenover werkelijk per dag,
 een weekvoorspelling en terugblik, en wat het model heeft geleerd.
@@ -8,7 +8,7 @@ en eens per uur de historie van de afgelopen 10 dagen. Het dashboard bewaart all
 
 ## Neerzetten op de Synology
 
-GitHub bouwt de image bij elke wijziging op `main` en zet hem in je registry: `ghcr.io/stijnvandepol/accu-dashboard`.
+GitHub bouwt de image bij elke wijziging op `main` en zet hem in je registry: `ghcr.io/stijnvandepol/laadplanner`.
 De repo en de image zijn privé, dus de NAS moet eenmalig inloggen.
 
 1. Maak op GitHub een token aan (Settings, Developer settings, Personal access tokens, Tokens (classic))
@@ -18,11 +18,33 @@ De repo en de image zijn privé, dus de NAS moet eenmalig inloggen.
    sudo docker login ghcr.io -u stijnvandepol
    ```
    en plak het token als wachtwoord.
-3. Zet `docker-compose.yml` en een `.env` (zie `.env.example`) in `/volume1/docker/accu-dashboard`.
+3. Zet `docker-compose.yml` en een `.env` (zie `.env.example`) in een map op de NAS, bijvoorbeeld `/volume1/docker/laadplanner`.
 4. Start: Container Manager, Project, Aanmaken, die map kiezen. Of via SSH: `sudo docker compose up -d`.
 5. Open `http://<ip-van-de-nas>:8095`.
 
 Poort 8095 bezet? Pas dan in `docker-compose.yml` het eerste getal aan (bijvoorbeeld `"8096:8080"`).
+
+### Overstappen van accu-dashboard
+
+De repo heette eerst `accu-dashboard`. Draait hij al op je NAS, verander dan alleen de image-regel in
+`image: ghcr.io/stijnvandepol/laadplanner:latest` en haal opnieuw op. Laat de map en `./data` staan waar ze staan:
+daar zit je database.
+
+## Schaduwmodus (fase 1)
+
+Bij elk kwartier dat Homey stuurt, maakt de container nu ook zelf een plan, met eigen prijzen (Frank Energie,
+EpexPredictor), eigen zonvoorspelling (Open-Meteo) en de historie in de database. Hij stuurt niets aan: hij vergelijkt
+alleen zijn besluit met dat van de Laadplanner in Homey. Onder **Model**, kaart **Schaduwmodus**, zie je hoe vaak ze
+hetzelfde besluiten en in welke kwartieren niet. Zo kun je zien of de container het sturen kan overnemen (fase 2).
+
+- Uitzetten: `DASHBOARD_SCHADUW: "0"` in de compose.
+- De container moet daarvoor naar internet kunnen (de drie bronnen hierboven).
+- Het profiel van het huis (accu's, ondergrens, zekering) staat in de database; bij de eerste start wordt het
+  referentiehuis ingevuld. De ligging komt uit `DASHBOARD_LAT` en `DASHBOARD_LON`.
+- De planner zelf staat in `app/planner/` en wordt getoetst op `tests/fixtures/js_planner/`:
+  `python -m unittest discover -s tests` en `python tests/tools/vergelijk_fixtures.py`.
+- Testgevallen opnieuw maken uit het Homey-script (met het pakket dat het naar de container stuurt):
+  `INGEST_UIT=tests/fixtures/js_ingest node tests/tools/gen_fixtures.js homey/referentie/Laadplanner.js tests/fixtures/js_planner`.
 
 ## Homey koppelen
 

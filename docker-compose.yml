@@ -1,16 +1,17 @@
-# Accu-dashboard
+# Laadplanner
 # Starten:  docker compose up -d
 # Bijwerken naar de nieuwste versie:  docker compose pull && docker compose up -d
 services:
-  accu-dashboard:
-    image: ghcr.io/stijnvandepol/accu-dashboard:latest
-    container_name: accu-dashboard
+  laadplanner:
+    image: ghcr.io/stijnvandepol/laadplanner:latest
+    container_name: laadplanner
     restart: unless-stopped
     environment:
       DASHBOARD_TOKEN: ${DASHBOARD_TOKEN}
       DASHBOARD_LAT: ${DASHBOARD_LAT:-52.1}
       DASHBOARD_LON: ${DASHBOARD_LON:-5.2}
       TZ: Europe/Amsterdam
+      DASHBOARD_SCHADUW: "1"   # 1 = de container plant zelf mee en vergelijkt (stuurt niets aan)
     ports:
       - "8095:8080"          # dashboard op http://<ip-van-de-nas>:8095
     volumes:
