@@ -72,6 +72,9 @@ class PlannerConfig:
     feed_in_markup: float = 0.0182  # EUR/kWh on top of the market price after net metering ends
     net_metering_until: str = '2027-01-01T00:00:00+01:00'
     allow_selling: bool = False
+    # spread the hourly irradiance smoothly over the quarters instead of one value per hour (not in the
+    # reference script, so off by default)
+    solar_per_quarter: bool = False
     command_seconds: int = 960
     silence_alarm_s: int = 900
     # tunable (see TUNABLES)

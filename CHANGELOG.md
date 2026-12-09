@@ -16,6 +16,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   ends), `VOORZICHTIG` (weight of a pessimistic scenario with less sun and more consumption) and
   `LADEN_AFBOUWEN_VANAF` (charge power drops when nearly full). See `docs/planner-comparison.md`.
 
+- Profile field `solar_per_quarter` (off by default): the solar forecast per quarter instead of one value per hour.
+
 ### Changed
 - After a failure a source waits before trying again (5, 10, 20, 40, then 60 minutes) instead of every quarter.
 - Error responses are short; details go to the container log instead of to the client.

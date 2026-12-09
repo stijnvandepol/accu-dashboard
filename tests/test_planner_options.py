@@ -88,5 +88,32 @@ class ChargeTaper(unittest.TestCase):
         self.assertAlmostEqual(o.max_charge_kwh(o.e_max), o.max_kwh * 0.25)
 
 
+class SolarPerQuarter(unittest.TestCase):
+    HOUR = 3_600_000
+    BY_HOUR = {0: 0, 3_600_000: 400, 7_200_000: 800}
+
+    def at(self, minutes, interpolate=True):
+        return core._Irradiance(self.BY_HOUR, interpolate).at(minutes * 60_000)
+
+    def test_off_by_default_one_value_per_hour(self):
+        self.assertEqual([self.at(m, False) for m in (60, 75, 90, 105)], [400, 400, 400, 400])
+
+    def test_quarters_follow_the_slope(self):
+        quarters = [self.at(m) for m in (60, 75, 90, 105)]
+        self.assertEqual(quarters, [250, 350, 450, 550])
+        self.assertEqual(sum(quarters) / 4, 400)  # the hour keeps its average on a straight slope
+
+    def test_edge_of_the_data_keeps_the_hour_value(self):
+        self.assertEqual(self.at(0), 0)  # no hour before: nothing to interpolate with
+        self.assertEqual(self.at(165), 800)  # no hour after
+        self.assertEqual(self.at(600), 0)  # unknown hour
+
+    def test_changes_the_forecast_but_not_the_total_much(self):
+        name = next(n for n in fa.names() if sum(plan(n).solar_forecast_w) > 0)
+        hourly, smooth = plan(name).solar_forecast_w, plan(name, solar_per_quarter=True).solar_forecast_w
+        self.assertNotEqual(hourly[1:], smooth[1:])
+        self.assertAlmostEqual(sum(smooth) / sum(hourly), 1, delta=0.1)
+
+
 if __name__ == '__main__':
     unittest.main()
