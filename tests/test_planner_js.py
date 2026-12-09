@@ -1,41 +1,42 @@
-"""The Python planner must decide like the JavaScript planner (fixtures in tests/fixtures/js_planner)."""
+"""The Python planner must decide like the JavaScript planner on every fixture in tests/fixtures/js_planner.
+
+Requirements (docs/OPDRACHT.md, phase 1): the same action in every quarter of the first 4 hours, at least 97%
+the same over the whole plan, prices and battery percentages within 0.5%, exactly the same commands."""
 
 import unittest
 
 import fixture_adapter as fa
-from planner.kern import make_plan
+from planner.core import make_plan
+
+MIN_SAME = 0.97
+PRICE_TOLERANCE = 0.005  # relative
+SOC_TOLERANCE = 0.5  # percentage points
 
 
-class PlannerKomtOvereenMetJavaScript(unittest.TestCase):
-    pass
+class PlannerMatchesJavaScript(unittest.TestCase):
+    def test_fixtures(self):
+        for name in fa.names():
+            with self.subTest(name):
+                fixture = fa.load(name)
+                result = make_plan(fa.plan_input(fixture))
+                self.assert_matches(fixture, result)
 
+    def assert_matches(self, fixture, result):
+        expected = fixture['uitvoer']['plan']
+        js, py = expected['regels'], result.rows
+        self.assertEqual(len(js), len(py), 'number of quarters')
+        for a, b in zip(js[: fa.FIRST_HOURS], py[: fa.FIRST_HOURS], strict=True):
+            self.assertEqual(a[1], b[1], f'action at {a[0]}')
+        same = sum(a[1] == b[1] for a, b in zip(js, py, strict=True)) / len(js)
+        self.assertGreaterEqual(same, MIN_SAME)
+        for a, b in zip(js, py, strict=True):
+            self.assertLessEqual(abs(a[4] - b[4]), abs(a[4]) * PRICE_TOLERANCE + 1e-12, f'price at {a[0]}')
+            self.assertLessEqual(abs(a[3] - b[3]), SOC_TOLERANCE, f'battery % at {a[0]}')
+        self.assertEqual(expected['actie'], result.action)
+        self.assertAlmostEqual(expected['eta'], result.efficiency, places=3)
+        self.assertAlmostEqual(expected['pvFactor'], result.pv_factor, places=2)
+        self.assertEqual(fa.js_cards(fixture), fa.as_cards(result.commands))
 
-def _maak(naam):
-    def test(self):
-        fx = fa.laad(naam)
-        res = make_plan(fa.plan_input(fx))
-        js, py = fx['uitvoer']['plan']['regels'], res.regels
-        self.assertEqual(len(js), len(py), 'aantal kwartieren in het plan')
-        # same action in every quarter of the first 4 hours
-        for a, b in zip(js[:16], py[:16]):
-            self.assertEqual(a[1], b[1], f'actie om {a[0]}')
-        # at least 97% the same action over the whole plan
-        gelijk = sum(1 for a, b in zip(js, py) if a[1] == b[1]) / len(js)
-        self.assertGreaterEqual(gelijk, 0.97)
-        # prices within 0.5%, accu percentages within 0.5 point
-        for a, b in zip(js, py):
-            self.assertLessEqual(abs(a[4] - b[4]), abs(a[4]) * 0.005 + 1e-12, f'prijs om {a[0]}')
-            self.assertLessEqual(abs(a[3] - b[3]), 0.5, f'accu % om {a[0]}')
-        self.assertEqual(fx['uitvoer']['plan']['actie'], res.actie)
-        self.assertAlmostEqual(fx['uitvoer']['plan']['eta'], round(res.eta, 3), places=3)
-        self.assertAlmostEqual(fx['uitvoer']['plan']['pvFactor'], round(res.pv_factor, 2), places=2)
-        # exactly the same commands
-        self.assertEqual(fa.js_kaarten(fx), fa.als_kaarten(res.opdrachten))
-    return test
-
-
-for _naam in fa.namen():
-    setattr(PlannerKomtOvereenMetJavaScript, 'test_' + _naam, _maak(_naam))
 
 if __name__ == '__main__':
     unittest.main()

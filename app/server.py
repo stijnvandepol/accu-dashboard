@@ -18,12 +18,13 @@ import math
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
-from planner import schaduw
-from planner.tijd import get_tz
+from planner import __version__, shadow
+from planner.timeutil import get_tz
 
 # ---------------------------------------------------------------------
 # Instellingen
@@ -50,10 +51,16 @@ KWARTIER_VELDEN = ['prijs', 'net_w', 'pv_w', 'soc1', 'soc2', 'w1', 'w2',
 _lock = threading.Lock()
 
 
+@contextmanager
 def db():
+    """Verbinding voor een blok: commit bij succes, rollback bij een fout, en daarna altijd dicht."""
     con = sqlite3.connect(DB_PAD, timeout=10)
     con.row_factory = sqlite3.Row
-    return con
+    try:
+        with con:
+            yield con
+    finally:
+        con.close()
 
 
 def init_db():
@@ -77,7 +84,7 @@ def init_db():
             );
             CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT, t TEXT);
         ''')
-        schaduw.init(con)
+        shadow.init(con)
 
 
 def kv_zet(con, k, v):
@@ -157,14 +164,15 @@ def verwerk(p):
         # 1. Historie (eens per uur meegestuurd): accu_log en lp_log uit Homey
         hist = p.get('historie') or {}
         for rij in hist.get('accu_log') or []:
-            # [tijd, prijs, netW, afname, teruglevering, v1 %, v1 W, v1 geladen, v1 ontladen, v2 %, v2 W, v2 geladen, v2 ontladen]
+            # [tijd, prijs, netW, afname, teruglevering,
+            #  v1 %, v1 W, v1 geladen, v1 ontladen, v2 %, v2 W, v2 geladen, v2 ontladen]
             if not isinstance(rij, list) or len(rij) < 13:
                 continue
             t = kw_tijd(rij[0])
             if t:
                 kwartier_upsert(con, t, dict(zip(
                     ['prijs', 'net_w', 'afn', 'ter', 'soc1', 'w1', 'in1', 'uit1', 'soc2', 'w2', 'in2', 'uit2'],
-                    [getal(x) for x in rij[1:13]])))
+                    [getal(x) for x in rij[1:13]], strict=True)))
         for rij in hist.get('lp_log') or []:
             # [tijd, net W, opwek W, accu %]; de omvormer geeft 's nachts soms onzin, dan telt 0
             if not isinstance(rij, list) or len(rij) < 3:
@@ -212,31 +220,13 @@ def verwerk(p):
 # Schaduwmodus: de container maakt zelf een plan en vergelijkt dat met dat van Homey
 # ---------------------------------------------------------------------
 SCHADUW_AAN = os.environ.get('DASHBOARD_SCHADUW', '1') != '0'
-_schaduw_wacht = {'p': None, 'bezig': False}
-_schaduw_lock = threading.Lock()
-
-
-def _schaduw_werker():
-    while True:
-        with _schaduw_lock:
-            p = _schaduw_wacht['p']
-            _schaduw_wacht['p'] = None
-            if p is None:
-                _schaduw_wacht['bezig'] = False
-                return
-        schaduw.draai(p, db, kv_lees, kv_zet, LAT, LON)
+_schaduw = shadow.ShadowWorker(lambda p: shadow.run(p, db, kv_lees, kv_zet, LAT, LON))
 
 
 def schaduw_plannen(p):
-    """Queues the payload; a still running plan is not interrupted, only the newest waiting payload is kept."""
-    if not SCHADUW_AAN:
-        return
-    with _schaduw_lock:
-        _schaduw_wacht['p'] = p
-        if _schaduw_wacht['bezig']:
-            return
-        _schaduw_wacht['bezig'] = True
-    threading.Thread(target=_schaduw_werker, daemon=True).start()
+    """Laat de container zelf een plan maken voor dit pakket (op de achtergrond)."""
+    if SCHADUW_AAN:
+        _schaduw.submit(p)
 
 
 # ---------------------------------------------------------------------
@@ -258,7 +248,8 @@ def met_verbruik(rijen):
                 if all(vorige[k] is not None and d[k] is not None for k in tellers):
                     da = d['afn'] - vorige['afn']
                     dter = d['ter'] - vorige['ter']
-                    accu = (d['uit1'] - vorige['uit1']) + (d['uit2'] - vorige['uit2']) - (d['in1'] - vorige['in1']) - (d['in2'] - vorige['in2'])
+                    accu = ((d['uit1'] - vorige['uit1']) + (d['uit2'] - vorige['uit2'])
+                            - (d['in1'] - vorige['in1']) - (d['in2'] - vorige['in2']))
                     pv = (vorige['pv_w'] or 0) / 1000 * 0.25
                     v = da - dter + accu + pv
                     if 0 <= da < 5 and 0 <= dter < 5 and -0.2 <= v < 5:
@@ -310,7 +301,8 @@ def api_dag(dag):
         vorige_dag = (datetime.strptime(dag, '%Y-%m-%d') - timedelta(days=1)).strftime('%Y-%m-%d')
         bron = None
         for d in (dag, vorige_dag):
-            vsp = con.execute('SELECT * FROM voorspelling WHERE dag = ? AND t >= ? AND t < ? ORDER BY t', (d, van, tot)).fetchall()
+            vsp = con.execute('SELECT * FROM voorspelling WHERE dag = ? AND t >= ? AND t < ? ORDER BY t',
+                              (d, van, tot)).fetchall()
             if vsp:
                 bron = d
                 break
@@ -333,7 +325,7 @@ def api_week():
 
 def api_schaduw():
     with db() as con:
-        return schaduw.samenvatting(con)
+        return shadow.summary(con)
 
 
 def api_model():
@@ -356,7 +348,7 @@ MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=ut
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'Laadplanner/1.0'
+    server_version = f'Laadplanner/{__version__}'
 
     def log_message(self, fmt, *args):
         if os.environ.get('DASHBOARD_LOG'):
@@ -387,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/schaduw':
                 return self.stuur(200, api_schaduw())
             if u.path == '/health':
-                return self.stuur(200, {'ok': True})
+                return self.stuur(200, {'ok': True, 'versie': __version__})
         except Exception as e:  # noqa: BLE001
             return self.stuur(500, {'fout': str(e)})
         # statische bestanden
@@ -422,5 +414,5 @@ if __name__ == '__main__':
     if not TOKEN:
         print('LET OP: DASHBOARD_TOKEN is leeg, Homey kan dan niets aanleveren.')
     init_db()
-    print(f'Laadplanner luistert op poort {POORT}, database {DB_PAD}')
+    print(f'Laadplanner {__version__} luistert op poort {POORT}, database {DB_PAD}')
     ThreadingHTTPServer(('0.0.0.0', POORT), Handler).serve_forever()

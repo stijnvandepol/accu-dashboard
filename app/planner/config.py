@@ -1,111 +1,131 @@
-"""Planner configuration. Defaults are the reference household (two Marstek Venus E 3.0, Frank Energie)."""
+"""Household configuration. The defaults describe the reference household
+(two Marstek Venus E 3.0 of 5.12 kWh, 3x25 A, Frank Energie, the Netherlands)."""
 
-from dataclasses import dataclass, field, replace, asdict
-from datetime import datetime, timedelta, timezone
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
+from typing import Any
+
+CONFIG_VERSION = 1
 
 
 @dataclass(frozen=True)
-class AccuConfig:
-    naam: str                  # logical name, e.g. 'accu-1'
-    min_pct: float             # lowest allowed charge in %
-    capaciteit_kwh: float = 5.12
-    max_w: float = 2500
-    stuur: bool = True         # False = does not take part in the plan
+class BatteryConfig:
+    name: str  # logical name, e.g. 'accu-1'
+    min_pct: float  # never discharge below this (reserve)
+    capacity_kwh: float = 5.12
+    max_w: float = 2500  # max charge and discharge power
+    controlled: bool = True  # False: does not take part in the plan
 
 
-# (name, default, min, max): values from `overrides` are clamped to these limits.
-TUNABLES = {
-    'LAAG_W': (250, 100, 500),
-    'ETA_LAAG_KORTING': (0.05, 0, 0.10),
-    'EEN_ACCU_ONDER_W': (600, 0, 1500),
-    'KOUD_STOP': (1, -5, 5),
-    'MIN_MARGE': (0, 0, 0.10),
-    'SLIJTAGE': (0.02, 0, 0.06),
-    'VERBRUIK_FACTOR': (1, 0.6, 1.6),
-    'PV_SCHAAL': (1, 0.5, 1.5),
-}
+@dataclass(frozen=True)
+class Tunable:
+    key: str  # key in the adjusted settings (the 'lp_config' of the Homey script)
+    attr: str  # field of PlannerConfig
+    default: float
+    low: float
+    high: float
+
+
+# Settings the weekly review may adjust; values are always clamped to [low, high].
+TUNABLES = (
+    Tunable('LAAG_W', 'low_power_w', 250, 100, 500),
+    Tunable('ETA_LAAG_KORTING', 'low_power_penalty', 0.05, 0, 0.10),
+    Tunable('EEN_ACCU_ONDER_W', 'single_battery_below_w', 600, 0, 1500),
+    Tunable('KOUD_STOP', 'cold_stop_c', 1, -5, 5),
+    Tunable('MIN_MARGE', 'min_margin', 0, 0, 0.10),
+    Tunable('SLIJTAGE', 'wear_cost', 0.02, 0, 0.06),
+    Tunable('VERBRUIK_FACTOR', 'consumption_factor', 1, 0.6, 1.6),
+    Tunable('PV_SCHAAL', 'pv_scale', 1, 0.5, 1.5),
+)
+DAY_FACTOR_LIMITS = (0.6, 1.6)
 
 
 @dataclass(frozen=True)
 class PlannerConfig:
     # Same order as the reference script, so ties are decided the same way.
-    accus: tuple = (AccuConfig('accu-2', 12), AccuConfig('accu-1', 30))
-    log_accus: tuple = ('accu-1', 'accu-2')    # accu_log column groups: first group, second group
-    hardware_min_pct: float = 12               # a higher minimum is a reserve and is never discharged below
-    tijdzone: str = 'Europe/Amsterdam'
-    lat: float = 52.1
-    lon: float = 5.2
-    dak_helling: float = 30
-    dak_azimut: float = -30
-    pv_factor_start: float = 6.75
-    zekering_a: float = 25
-    zekering_marge: float = 0.9
-    min_laad_w: float = 300
-    voorspel_uren: int = 72
-    niveaus: int = 80
-    soc_max: float = 100
-    eta_start: float = 0.94
-    verbruik_standaard_w: float = 350
-    btw: float = 0.21
-    terugleveropslag: float = 0.0182
-    salderen_tot: str = '2027-01-01T00:00:00+01:00'
-    verkopen: bool = False
-    opdracht_seconden: int = 960
-    stil_alarm_s: int = 900
-    # tunable values (already clamped)
-    laag_w: float = 250
-    eta_laag_korting: float = 0.05
-    een_accu_onder_w: float = 600
-    koud_stop: float = 1
-    min_marge: float = 0
-    slijtage: float = 0.02
-    verbruik_factor: float = 1
-    pv_schaal: float = 1
-    dag_factor: dict = field(default_factory=dict)
+    batteries: tuple[BatteryConfig, ...] = (BatteryConfig('accu-2', 12), BatteryConfig('accu-1', 30))
+    log_batteries: tuple[str, str] = ('accu-1', 'accu-2')  # battery per column group of the history rows
+    hardware_min_pct: float = 12  # a higher min_pct is a reserve, also kept in AUTO
+    timezone: str = 'Europe/Amsterdam'
+    latitude: float = 52.1  # rough is enough; overridden from the environment
+    longitude: float = 5.2
+    roof_tilt: float = 30
+    roof_azimuth: float = -30  # 0 = south, -90 = east
+    pv_factor_start: float = 6.75  # W solar per W/m2 irradiance until learned
+    main_fuse_a: float = 25
+    fuse_margin: float = 0.9
+    min_charge_w: float = 300  # less room on the fuse: do not charge
+    horizon_hours: int = 72
+    energy_levels: int = 80  # grid of the optimisation
+    soc_max_pct: float = 100
+    efficiency_start: float = 0.94  # per direction, until learned
+    default_consumption_w: float = 350
+    vat: float = 0.21
+    feed_in_markup: float = 0.0182  # EUR/kWh on top of the market price after net metering ends
+    net_metering_until: str = '2027-01-01T00:00:00+01:00'
+    allow_selling: bool = False
+    command_seconds: int = 960
+    silence_alarm_s: int = 900
+    # tunable (see TUNABLES)
+    low_power_w: float = 250
+    low_power_penalty: float = 0.05
+    single_battery_below_w: float = 600
+    cold_stop_c: float = 1
+    min_margin: float = 0
+    wear_cost: float = 0.02
+    consumption_factor: float = 1
+    pv_scale: float = 1
+    day_factors: dict[str, float] = field(default_factory=dict)
 
     @property
-    def fase_max_a(self):
-        return self.zekering_a * self.zekering_marge
+    def phase_max_a(self) -> float:
+        return self.main_fuse_a * self.fuse_margin
 
     @property
-    def salderen_tot_ms(self):
-        return int(datetime.fromisoformat(self.salderen_tot).timestamp() * 1000)
+    def net_metering_until_ms(self) -> int:
+        return int(datetime.fromisoformat(self.net_metering_until).timestamp() * 1000)
 
-    def dag_f(self, dag):
-        try:
-            f = float(self.dag_factor.get(dag))
-        except (TypeError, ValueError):
-            return 1
-        return min(1.6, max(0.6, f)) if f else 1
+    def day_factor(self, day: str) -> float:
+        value = _number(self.day_factors.get(day))
+        return min(DAY_FACTOR_LIMITS[1], max(DAY_FACTOR_LIMITS[0], value)) if value else 1
 
-    def met_overrides(self, overrides):
-        """Applies adjusted settings (the old 'lp_config') within their limits."""
+    def with_overrides(self, overrides: dict[str, Any] | None) -> PlannerConfig:
+        """Applies adjusted settings within their limits; unknown or invalid values keep the default."""
         overrides = overrides or {}
-        waarden = {}
-        for naam, (std, lo, hi) in TUNABLES.items():
-            try:
-                v = float(overrides[naam])
-                ok = naam in overrides and overrides[naam] is not None and v == v and abs(v) != float('inf')
-            except (KeyError, TypeError, ValueError):
-                ok = False
-            waarden[naam.lower()] = min(hi, max(lo, v)) if ok else std
-        df = overrides.get('dagFactor')
-        waarden['dag_factor'] = dict(df) if isinstance(df, dict) else {}
-        return replace(self, **waarden)
+        values: dict[str, Any] = {}
+        for t in TUNABLES:
+            value = _number(overrides.get(t.key))
+            values[t.attr] = t.default if value is None else min(t.high, max(t.low, value))
+        day_factors = overrides.get('dagFactor')
+        values['day_factors'] = dict(day_factors) if isinstance(day_factors, dict) else {}
+        return replace(self, **values)
 
 
-def reference_household():
+def _number(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def reference_household() -> PlannerConfig:
     return PlannerConfig()
 
 
-def to_dict(cfg):
-    d = asdict(cfg)
-    d['accus'] = [asdict(a) if not isinstance(a, dict) else a for a in cfg.accus]
-    return d
+def to_dict(config: PlannerConfig) -> dict[str, Any]:
+    data = asdict(config)
+    data['version'] = CONFIG_VERSION
+    return data
 
 
-def from_dict(d):
-    d = dict(d)
-    d['accus'] = tuple(AccuConfig(**a) for a in d.get('accus', []))
-    d['log_accus'] = tuple(d.get('log_accus', ('accu-1', 'accu-2')))
-    return PlannerConfig(**d)
+def from_dict(data: dict[str, Any]) -> PlannerConfig:
+    data = {k: v for k, v in data.items() if k != 'version'}
+    data['batteries'] = tuple(BatteryConfig(**b) for b in data.get('batteries', []))
+    data['log_batteries'] = tuple(data.get('log_batteries', ('accu-1', 'accu-2')))
+    return PlannerConfig(**data)

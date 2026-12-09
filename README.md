@@ -1,79 +1,105 @@
 # Laadplanner
 
-Dashboard voor de Homey-Laadplanner: het plan voor de komende 72 uur, voorspeld tegenover werkelijk per dag,
-een weekvoorspelling en terugblik, en wat het model heeft geleerd.
+Self-hosted charge planner and dashboard for home batteries, with [Homey](https://homey.app) as the link to the
+devices. It plans when your batteries charge from the grid, hold their charge or feed the house, based on dynamic
+(quarter-hour) electricity prices, a solar forecast and what it learns about your home.
 
-De Laadplanner in Homey stuurt elk kwartier de meting, het plan en het scorelog naar dit dashboard,
-en eens per uur de historie van de afgelopen 10 dagen. Het dashboard bewaart alles in een SQLite-database.
+> **Status: phase 1.** The planner runs inside Homey as a script (`homey/referentie/Laadplanner.js`) and sends its
+> data to this container, which shows it as a dashboard. The container now also makes its own plan in
+> **shadow mode** and shows how often it agrees with Homey. In phase 2 the container takes over planning and Homey
+> only measures and executes. See [`docs/OPDRACHT.md`](docs/OPDRACHT.md) for the full roadmap.
+>
+> The dashboard is in Dutch for now, and the price source is Frank Energie (the Netherlands). Other suppliers and
+> batteries are planned; contributions are welcome.
 
-## Neerzetten op de Synology
+## How it works
 
-GitHub bouwt de image bij elke wijziging op `main` en zet hem in je registry: `ghcr.io/stijnvandepol/laadplanner`.
-De repo en de image zijn privé, dus de NAS moet eenmalig inloggen.
+```
+Homey (script)                                       Container (this repo)
+  measures meter, batteries, solar      every        stores history (SQLite)
+  plans and controls the batteries  ── quarter ──►   dashboard
+  safety rules have the last word                    shadow planner: own prices, weather, plan, comparison
+```
 
-1. Maak op GitHub een token aan (Settings, Developer settings, Personal access tokens, Tokens (classic))
-   met alleen het recht `read:packages`.
-2. Log op de NAS eenmalig in via SSH:
-   ```
-   sudo docker login ghcr.io -u stijnvandepol
-   ```
-   en plak het token als wachtwoord.
-3. Zet `docker-compose.yml` en een `.env` (zie `.env.example`) in een map op de NAS, bijvoorbeeld `/volume1/docker/laadplanner`.
-4. Start: Container Manager, Project, Aanmaken, die map kiezen. Of via SSH: `sudo docker compose up -d`.
-5. Open `http://<ip-van-de-nas>:8095`.
+- **Plan**: dynamic programming over 72 hours; actions per quarter: `AUTO` (battery keeps the meter at zero),
+  `VASTHOUDEN` (hold), `LADEN` (charge from the grid).
+- **Learns** charge efficiency from the battery counters, solar output from measured production, and consumption per
+  hour for workdays and weekends.
+- **Safety**: charging is limited by the room left on the main fuse per phase, never below a battery's reserve,
+  never when it is too cold, and everything falls back to `AUTO` when something is wrong.
+- **The container never talks to batteries or Homey itself.** Only Homey controls devices.
 
-Poort 8095 bezet? Pas dan in `docker-compose.yml` het eerste getal aan (bijvoorbeeld `"8096:8080"`).
+Reference setup: two Marstek Venus E 3.0 (5.12 kWh each) via the Homey app *Marstek Venus Connector*,
+a HomeWizard P1 meter, solar panels, 3x25 A, Frank Energie.
 
-### Overstappen van accu-dashboard
+## Install
 
-De repo heette eerst `accu-dashboard`. Draait hij al op je NAS, verander dan alleen de image-regel in
-`image: ghcr.io/stijnvandepol/laadplanner:latest` en haal opnieuw op. Laat de map en `./data` staan waar ze staan:
-daar zit je database.
+Runs anywhere Docker runs; images are built for `amd64` and `arm64`.
 
-## Schaduwmodus (fase 1)
+1. Create a folder, for example `/volume1/docker/laadplanner` on a Synology NAS.
+2. Put [`docker-compose.yml`](docker-compose.yml) in it, and a `.env` based on [`.env.example`](.env.example) with
+   a long random `DASHBOARD_TOKEN`.
+3. Start it:
+   - **Synology Container Manager**: *Project* → *Create* → choose the folder → it uses the compose file.
+   - **Command line**: `docker compose up -d`
+4. Open `http://<server-ip>:8095`.
 
-Bij elk kwartier dat Homey stuurt, maakt de container nu ook zelf een plan, met eigen prijzen (Frank Energie,
-EpexPredictor), eigen zonvoorspelling (Open-Meteo) en de historie in de database. Hij stuurt niets aan: hij vergelijkt
-alleen zijn besluit met dat van de Laadplanner in Homey. Onder **Model**, kaart **Schaduwmodus**, zie je hoe vaak ze
-hetzelfde besluiten en in welke kwartieren niet. Zo kun je zien of de container het sturen kan overnemen (fase 2).
+Update: `docker compose pull && docker compose up -d` (Container Manager: stop the project, then *Build*).
+Your data lives in `./data`; include that folder in your backups.
 
-- Uitzetten: `DASHBOARD_SCHADUW: "0"` in de compose.
-- De container moet daarvoor naar internet kunnen (de drie bronnen hierboven).
-- Het profiel van het huis (accu's, ondergrens, zekering) staat in de database; bij de eerste start wordt het
-  referentiehuis ingevuld. De ligging komt uit `DASHBOARD_LAT` en `DASHBOARD_LON`.
-- De planner zelf staat in `app/planner/` en wordt getoetst op `tests/fixtures/js_planner/`:
-  `python -m unittest discover -s tests` en `python tests/tools/vergelijk_fixtures.py`.
-- Testgevallen opnieuw maken uit het Homey-script (met het pakket dat het naar de container stuurt):
-  `INGEST_UIT=tests/fixtures/js_ingest node tests/tools/gen_fixtures.js homey/referentie/Laadplanner.js tests/fixtures/js_planner`.
+> Coming from `accu-dashboard`? Only change the image line to `ghcr.io/stijnvandepol/laadplanner:latest`
+> and pull again. Keep the folder and `./data`: that is your database.
 
-## Homey koppelen
+### Configuration
 
-1. Open in HomeyScript het script **Laadplanner**.
-2. Vul bij `DASHBOARD_URL` het adres in: `'http://<ip-van-de-nas>:8095/api/ingest'`.
-3. Het token (`DASHBOARD_TOKEN`) moet hetzelfde zijn als in `.env` op de NAS.
-4. Opslaan. Na het volgende kwartier staat er data in het dashboard. De historie van de afgelopen
-   10 dagen komt mee bij de eerste run na het hele uur (tussen :00 en :15).
+| Variable | Default | Meaning |
+|---|---|---|
+| `DASHBOARD_TOKEN` | *(required)* | Shared secret; Homey sends it with every packet. |
+| `DASHBOARD_LAT`, `DASHBOARD_LON` | `52.1`, `5.2` | Location, roughly; used for the solar forecast and night filtering. |
+| `DASHBOARD_SCHADUW` | `1` | `0` turns shadow mode off. Shadow mode needs internet access. |
+| `DASHBOARD_PORT` | `8080` | Port inside the container. |
+| `DASHBOARD_DB` | `/data/accu.db` | Database file. |
+| `DASHBOARD_LOG` | *(empty)* | Any value logs every HTTP request. |
 
-Werkt het niet, dan krijg je op de Homey-tijdlijn de melding "dashboard niet bereikbaar". De sturing van
-de accu's gaat gewoon door; het dashboard is alleen een kijkvenster.
+The household profile (batteries, reserves, fuse) is stored in the database. On first start the reference household
+is filled in; a settings screen follows in phase 3.
 
-## Wat je ziet
+## Connect Homey
 
-- **Nu**: hoe vol de accu's zijn, wat ze doen, de prijs, en het plan voor 72 uur (prijs met acties,
-  geplande accu-inhoud, verwacht verbruik en zon). De kruisdraad loopt mee over alle grafieken.
-- **Dag**: per dag werkelijk tegenover voorspeld: verbruik, accu-inhoud, prijs met wat de accu's deden, en zon.
-  De voorspelling is die van het eerste plan van die dag.
-- **Week**: de weekvoorspelling van Laadplanner-Week, en een terugblik op de afgelopen 14 dagen
-  (verbruik voorspeld tegenover werkelijk, besparing per dag).
-- **Model**: rendement, wanneer laden loont, zonfactor, het geleerde verbruikspatroon en de instellingen.
+1. In HomeyScript, open the script **Laadplanner** (copy from [`homey/referentie/Laadplanner.js`](homey/referentie/Laadplanner.js)
+   and fill in your own device ids at the top).
+2. Set `DASHBOARD_URL` to `'http://<server-ip>:8095/api/ingest'` and `DASHBOARD_TOKEN` to the token from `.env`.
+3. Save. After the next quarter the dashboard fills; ten days of history arrive with the first run after the full hour.
 
-Elke grafiek heeft een knop **Tabel** met dezelfde getallen.
+If the dashboard is unreachable, Homey shows "dashboard niet bereikbaar" on its timeline. Battery control continues:
+in phase 1 the dashboard only watches.
 
-## Beheer
+## Dashboard
 
-- Data staat in `./data/accu.db`. Neem die map mee in je backup.
-- Bijwerken: `docker compose pull && docker compose up -d`.
-- Alleen voor je thuisnetwerk bedoeld: lezen kan zonder inlog. Wil je het later buitenshuis openen,
-  zet er dan Cloudflare Access voor, net als bij je andere diensten.
-- Een nieuw token: pas `.env` en `DASHBOARD_TOKEN` in de Laadplanner allebei aan en herstart de container.
-- Lokaal draaien zonder image kan ook: `cd app && DASHBOARD_TOKEN=... DASHBOARD_DB=./accu.db python3 server.py`.
+- **Nu**: battery levels, what they do, the price and the plan for 72 hours.
+- **Dag**: actual against predicted per day: consumption, battery content, prices with actions, solar.
+- **Week**: weekly forecast and a look back at the last 14 days.
+- **Model**: efficiency, when charging pays off, solar factor, learned consumption, settings, and the
+  **Schaduwmodus** card: how often the container decides the same as Homey, and where not.
+
+Every chart has a *Tabel* button with the same numbers.
+
+## Security
+
+Meant for a home network: reading needs no login, sending data needs the token. Do not expose it to the internet
+without an access layer in front (Cloudflare Access, a VPN). See [`SECURITY.md`](SECURITY.md).
+
+## Development
+
+```sh
+python -m unittest discover -s tests       # Python tests (standard library only)
+node tests/homey/test_uitvoerder.js         # Homey link
+python tests/tools/compare_fixtures.py     # Python planner vs the JavaScript reference, per test case
+```
+
+The planner core (`app/planner/core.py`) is a pure function and is checked against ten recorded cases of the
+reference script. More in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)

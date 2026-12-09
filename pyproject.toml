@@ -1,0 +1,26 @@
+# Tooling only: the application itself uses nothing but the Python standard library.
+[project]
+name = "laadplanner"
+version = "0.2.0"
+description = "Self-hosted charge planner and dashboard for home batteries, with Homey as the link to the devices"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["app", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# existing Dutch dashboard code, converted later (docs/OPDRACHT.md, phase 4)
+"app/server.py" = ["UP017", "SIM105"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["planner", "server", "fixture_adapter"]
+
+[tool.ruff.format]
+quote-style = "single"
