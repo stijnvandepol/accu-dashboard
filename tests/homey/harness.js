@@ -20,6 +20,7 @@ async function runLink({ url = 'http://container', devices, store = {}, fetch, n
   const asCaps = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, { value: v }]));
   const Homey = {
     devices: {
+      getDevices: async () => Object.fromEntries(Object.entries(devices).map(([id, caps]) => [id, { id, name: 'Apparaat ' + id, class: 'other', driverId: 'x', capabilities: Object.keys(caps) }])),
       getDevice: async ({ id }) => ({ capabilitiesObj: asCaps(devices[id]) }),
       setCapabilityValue: async o => { if (failing.includes(o.deviceId)) throw new Error('apparaat reageert niet'); sets.push(o); },
     },

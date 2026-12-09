@@ -7,6 +7,8 @@
 // Started with an argument (flow card "run script with argument") it does something else:
 //   status              every minute: picks up a change made in the dashboard (strategy, manual override)
 //                       within a minute instead of at the next quarter. Optional.
+//   ontdek              lists your Homey devices and sends them to the container (names and capabilities only), so the
+//                       dashboard can offer them when you set up the meter, solar and batteries. Changes nothing.
 //   override LADEN 120  manual override from a Homey flow: LADEN, VASTHOUDEN or AUTO, for so many minutes
 //   override uit        ends the override
 //
@@ -138,6 +140,13 @@ const report = text => {
 
 // ---------- what was asked: a quarter step, a status call or an override ----------
 const argument = String((typeof args !== 'undefined' && args[0]) || '').trim().split(/\s+/);
+if (argument[0] === 'ontdek') {
+  if (!CONTAINER_URL) return 'Ontdekken: geen container ingesteld';
+  const all = Object.values(await Homey.devices.getDevices());
+  const devices = all.map(d => ({ id: d.id, naam: d.name, klasse: d.class, driver: d.driverId || d.driverUri || '', capabilities: d.capabilities || [] }));
+  const res = await fetch(CONTAINER_URL.replace(/\/$/, '') + '/api/v1/ontdek', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + CONTAINER_TOKEN }, body: JSON.stringify({ v: PROTOCOL, apparaten: devices }) });
+  return res.ok ? 'Ontdekken: ' + devices.length + ' apparaten gemeld, kies ze nu in het dashboard (tab Start)' : 'Ontdekken mislukt: HTTP ' + res.status;
+}
 const mode = argument[0] === 'status' || argument[0] === 'override' ? 'status' : 'step';
 if (argument[0] === 'override') {
   const minutes = Math.min(Number(argument[2]), 24 * 60);   // an override lasts a day at most

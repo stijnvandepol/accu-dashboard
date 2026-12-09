@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import conf
+import discovery
 from ingest import capaciteit, eigen_accus, sturing_staat, weekcontrole
 from planner import __version__, control, settings, shadow, sources
 from storage import BATTERY_VELDEN, _lock, dag_grenzen, db, kv_lees, kv_zet, lokale_dag, minuten_geleden
@@ -369,6 +370,11 @@ def homey_script(host=None):
     """homey/Accu-Uitvoerder.js with CONTAINER_URL and CONTAINER_TOKEN filled in; everything else stays as shipped."""
     with open(conf.SCRIPT_PATH, encoding='utf-8') as f:
         tekst = f.read()
+    with db() as con:
+        keuze = kv_lees(con, 'koppeling_keuze')[0]
+        minimums = {b.name: b.min_pct for b in settings.read_profile(con, kv_lees).batteries}
+    if keuze:
+        tekst = discovery.fill_script(tekst, keuze, minimums)
     url, token = container_url(host), conf.TOKEN
     tekst, n1 = re.subn(r"^const CONTAINER_URL = '[^']*';", lambda _m: f"const CONTAINER_URL = '{url}';",
                         tekst, count=1, flags=re.M)

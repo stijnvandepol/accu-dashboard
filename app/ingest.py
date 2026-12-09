@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import conf
+import discovery
 from planner import control, settings, shadow, sources, week
 from planner import score as score_log
 from planner.config import battery_name
@@ -237,3 +238,32 @@ def schaduw_plannen(p):
 # ---------------------------------------------------------------------
 def capaciteit(cfg):
     return round(sum(b.capacity_kwh for b in cfg.batteries if b.controlled), 2)
+
+
+# ---------------------------------------------------------------------
+# Discovery of Homey devices (see discovery.py)
+# ---------------------------------------------------------------------
+def api_ontdek(p):
+    """From the Homey script: the devices it can see."""
+    with db() as con:
+        kv_zet(con, 'ontdekt', discovery.clean_devices(p))
+    return {'ok': True}
+
+def api_ontdekt():
+    with db() as con:
+        devices, t = kv_lees(con, 'ontdekt')
+        keuze = kv_lees(con, 'koppeling_keuze')[0]
+        names = [b.name for b in settings.read_profile(con, kv_lees).batteries if b.controlled]
+    return {'apparaten': discovery.with_guesses(devices or []), 't': t, 'keuze': keuze, 'accus': names}
+
+def api_koppeling_zet(p):
+    """From the dashboard: which device is the meter, the solar inverters and the batteries."""
+    with db() as con:
+        devices = kv_lees(con, 'ontdekt')[0] or []
+        names = [b.name for b in settings.read_profile(con, kv_lees).batteries if b.controlled]
+        try:
+            keuze = discovery.checked_mapping(p, devices, names)
+        except discovery.Invalid as e:
+            raise control.BadRequest(str(e)) from e
+        kv_zet(con, 'koppeling_keuze', keuze)
+    return {'keuze': keuze}

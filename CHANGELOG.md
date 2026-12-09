@@ -6,6 +6,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Discovery of Homey devices: start the script with the argument `ontdek` and it reports the names, classes and
+  capabilities of your devices to `POST /api/v1/ontdek`. In the tab *Start* you pick the meter, the solar inverters and
+  the batteries (suggestions are guessed); the container then writes `METER`, `SOLAR` and `BATTERIES` into the script it
+  hands out. The choice never travels at run time, so protocol v1 and the script's own safety rules are unchanged
+  (this replaces the idea of a `koppeling` object in the answer).
 - Tab *Start*: a guided setup in four steps (password, the script for Homey with a copy button, the profile, trial or
   live), each with a tick when done. A first part of the wizard of the roadmap; discovery and solar per roof group follow.
 - The token for the Homey link is generated at the first start and kept in the database; `DASHBOARD_TOKEN` stays an

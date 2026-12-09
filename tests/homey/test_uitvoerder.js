@@ -163,6 +163,15 @@ const tests = {
     assert.ok(cardsOf(on).length > 0 && on.summary.includes('LIVE'));
     assert.ok(cardsOf(await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW })).length > 0);
   },
+  async 'discovery mode sends names and capabilities, commands nothing and asks for no plan'() {
+    const r = await runLink({ devices: devices(), fetch: ok({}), nowMs: NOW, args: ['ontdek'] });
+    assert.strictEqual(r.request.url, 'http://container/api/v1/ontdek');
+    assert.strictEqual(r.request.body.apparaten.length, Object.keys(devices()).length);
+    assert.deepStrictEqual(Object.keys(r.request.body.apparaten[0]).sort(), ['capabilities', 'driver', 'id', 'klasse', 'naam']);
+    assert.deepStrictEqual(r.cards, []);
+    assert.deepStrictEqual(r.store, {});
+    assert.ok(r.summary.startsWith('Ontdekken: '));
+  },
   async 'the script in the repo is a trial without a container'() {
     const source = require('fs').readFileSync(require('path').join(__dirname, '../../homey/Accu-Uitvoerder.js'), 'utf8');
     assert.ok(source.includes('const LIVE = false;') && source.includes("const CONTAINER_URL = '';"));
