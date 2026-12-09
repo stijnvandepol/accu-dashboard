@@ -91,6 +91,7 @@ class PlanInput:
     phase_currents_a: Sequence[float | None]
     solar_w: float  # measured solar power now
     previous_actions: dict[str, str] = field(default_factory=dict)
+    forced_action: str | None = None  # manual override: this action now, whatever the plan says
 
 
 @dataclass(frozen=True)
@@ -207,6 +208,8 @@ def make_plan(inp: PlanInput) -> PlanResult:
 
     optimizer = _Optimizer(slots, fleet, cfg, efficiency)
     rows, costs = optimizer.plan(fleet.energy_now)
+    if inp.forced_action:
+        rows[0][1] = inp.forced_action  # safety rules below still apply per battery
     action = rows[0][1]
     commands, actions, warnings = decide_commands(action, slots[0].net, fleet, inp, cfg)
 

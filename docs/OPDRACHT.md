@@ -234,6 +234,11 @@ Toegevoegd bij de bouw (0.3.0), zonder iets bestaands te wijzigen: het antwoord 
 teksten, bijvoorbeeld "accu-1 laadt niet terwijl dat wel de opdracht was"); `historie` heeft de vorm
 `{ "accu_log": [...] }` (de rijen van het script Accu-Logboek); alleen de plan-regel van het lopende kwartier heeft de
 actie per accu (index 7). `400` = verzoek klopt niet, `503` = nu geen plan mogelijk (bijvoorbeeld geen prijzen).
+Sinds 0.4.0: het antwoord op `stap` heeft ook `override` (de geldende handmatige override of `null`). Het antwoord op
+`status` heeft, als er opdrachten zijn, ook `override` en `strategie`. De opdrachten bij `status` zijn berekend met de
+meting van de laatste `stap` (hooguit 20 minuten oud); is die er niet, dan komt de wijziging bij de volgende `stap`.
+Een override kent de acties `AUTO`, `VASTHOUDEN` en `LADEN` en duurt hooguit 24 uur. Het dashboard wijzigt via
+`GET`/`POST /api/sturing` (wachtwoord, geen onderdeel van het protocol met de koppeling).
 
 Bij een fout een HTTP-foutcode; de koppeling valt dan terug. Versie in het pad (`/api/v1/`) en in `v`; een nieuwe versie
 mag de oude niet breken zolang er koppelingen met de oude in omloop zijn. Houd `/api/ingest` werkend tot de overstap.

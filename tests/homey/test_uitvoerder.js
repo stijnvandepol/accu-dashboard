@@ -31,7 +31,7 @@ const tests = {
     const b = r.request.body;
     assert.strictEqual(r.request.url, 'http://container/api/v1/stap');
     assert.strictEqual(r.request.headers.Authorization, 'Bearer test');
-    assert.deepStrictEqual([b.v, b.kwartier, b.koppeling, b.historie], [1, QUARTER, 'homeyscript 1.0', null]);
+    assert.deepStrictEqual([b.v, b.kwartier, b.koppeling, b.historie], [1, QUARTER, 'homeyscript 1.1', null]);
     assert.deepStrictEqual(b.meting.meter, { net_w: 800, afname_kwh: 21400.5, teruglevering_kwh: null, fasen_a: [1, 1, 1] });
     assert.deepStrictEqual(b.meting.zon, [{ naam: 'zon-garage', w: 240 }, { naam: 'zon-huis', w: null }]);
     assert.deepStrictEqual(b.meting.accus.map(a => a.naam), ['accu-1', 'accu-2']);
@@ -129,6 +129,46 @@ const tests = {
     const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
     assert.ok(notices(r).some(t => t.includes('accu-1 laadt niet')));
     assert.strictEqual(r.request.body.meting.accus[0].laatste_opdracht, 'LADEN');
+  },
+  async 'status: nothing changed, nothing done'() {
+    const r = await runLink({ devices: devices(), fetch: ok({ opdrachten: null }), nowMs: NOW, args: ['status'], store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
+    assert.strictEqual(r.request.url, 'http://container/api/v1/status');
+    assert.deepStrictEqual(Object.keys(r.request.body), ['v', 't', 'koppeling']);
+    assert.deepStrictEqual(r.cards, []);
+    assert.deepStrictEqual(r.store, { laadplan_actie: { 'accu-1': 'LADEN' } });
+    assert.ok(r.summary.includes('geen wijziging'));
+  },
+  async 'status: new commands are checked and executed, the plan is kept'() {
+    const changed = { opdrachten: [command('accu-1', 'LADEN', 2500), command('accu-2', 'LADEN', 2500)] };
+    const r = await runLink({ devices: devices({ amps: [15, 1, 1] }), fetch: ok(changed), nowMs: NOW, args: ['status'], store: { laadplan: { regels: [1] } } });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -1700', 'venus2 passive_mode -1700']);
+    assert.deepStrictEqual(r.store.laadplan, { regels: [1] });
+    assert.deepStrictEqual(r.store.laadplan_actie, { 'accu-1': 'LADEN', 'accu-2': 'LADEN' });
+  },
+  async 'status: container down does nothing, the quarter run handles the fallback'() {
+    const r = await runLink({ devices: devices(), fetch: down, nowMs: NOW, args: ['status'] });
+    assert.deepStrictEqual(r.cards, []);
+    assert.ok(r.summary.includes('niet bereikbaar'));
+  },
+  async 'override from a Homey flow is stored and sent'() {
+    let r = await runLink({ devices: devices(), fetch: ok({ opdrachten: null }), nowMs: NOW, args: ['override LADEN 120'] });
+    assert.deepStrictEqual(r.store.laadplan_override, { actie: 'LADEN', tot: '2026-12-09T11:31:12.000Z' });
+    assert.deepStrictEqual(r.request.body.override, { actie: 'LADEN', tot: '2026-12-09T11:31:12.000Z', bron: 'homey' });
+    r = await runLink({ devices: devices(), fetch: ok({ opdrachten: null }), nowMs: NOW + 60000, args: ['status'], store: r.store });
+    assert.strictEqual(r.request.body.override.actie, 'LADEN');   // repeated every minute while it lasts
+    r = await runLink({ devices: devices(), fetch: ok({ opdrachten: null }), nowMs: NOW + 121 * 60000, args: ['status'], store: r.store });
+    assert.strictEqual(r.request.body.override, undefined);        // expired
+    r = await runLink({ devices: devices(), fetch: ok({ opdrachten: null }), nowMs: NOW, args: ['override uit'], store: { laadplan_override: { actie: 'LADEN', tot: '2026-12-09T11:31:12.000Z' } } });
+    assert.strictEqual(r.store.laadplan_override, null);
+    assert.strictEqual(r.request.body.override, undefined);
+  },
+  async 'override: nonsense is refused without contacting anything'() {
+    for (const text of ['override ONTLADEN 60', 'override LADEN', 'override LADEN -5', 'override']) {
+      const r = await runLink({ devices: devices(), fetch: ok({ opdrachten: null }), nowMs: NOW, args: [text] });
+      assert.ok(r.summary.includes('Onbekende override'), text);
+      assert.strictEqual(r.request, null);
+      assert.deepStrictEqual(r.store, {});
+    }
   },
 };
 
