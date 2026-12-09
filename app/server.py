@@ -21,12 +21,14 @@ import math
 import os
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from planner import __version__, control, shadow, sources
+from planner import __version__, control, settings, shadow, sources, week
+from planner import score as score_log
 from planner.timeutil import get_tz
 
 log = logging.getLogger('laadplanner')
@@ -215,6 +217,13 @@ def verwerk(p):
                 con.execute('DELETE FROM voorspelling WHERE dag < ?', (grens,))
 
         # 4. Overige gegevens als geheel bewaren
+        if p.get('score') is not None:   # het oude Homey-script houdt zelf het scorelog en de weekcontrole bij
+            kv_zet(con, 'homey_score_t', int(nu.timestamp() * 1000))
+            # per dag samenvoegen (Homey wint): dagen die de container zelf bijhield blijven staan bij terugdraaien
+            eigen = kv_lees(con, 'score')[0]
+            if isinstance(eigen, dict) and isinstance(p['score'], dict):
+                samen = {**eigen, **p['score']}
+                p = {**p, 'score': {dag: samen[dag] for dag in sorted(samen)[-score_log.KEEP_DAYS:]}}
         for k in ('status', 'score', 'week', 'week_log', 'config', 'profiel', 'model'):
             if p.get(k) is not None:
                 kv_zet(con, k, p[k])
@@ -279,6 +288,63 @@ def api_sturing_zet(p):
         staat = sturing_staat(con)
     log.info('sturing gewijzigd vanuit het dashboard: %s', wijziging)
     return staat
+
+
+# ---------------------------------------------------------------------
+# Wekelijkse controle: terugblik, weekvoorspelling en instellingen bijstellen
+# ---------------------------------------------------------------------
+CLAUDE_API_KEY = os.environ.get('CLAUDE_API_KEY', '')        # leeg = eigen berekening
+CLAUDE_MODEL = os.environ.get('CLAUDE_MODEL', '') or week.DEFAULT_MODEL
+WEEK_INTERVAL_S = 300
+_week_lock = threading.Lock()
+
+
+def weekcontrole(nu_ms=None, handmatig=False):
+    """Draait de wekelijkse controle als het tijd is (of altijd bij handmatig). Geeft het weekverslag of None.
+    Niet zolang het oude Homey-script zelf nog een scorelog levert, en alleen als de container stuurt."""
+    nu_ms = int(time.time() * 1000) if nu_ms is None else nu_ms
+    with _week_lock:
+        with db() as con:
+            cfg = shadow.load_config(con, kv_lees, kv_zet, LAT, LON)
+            cfg = cfg.with_overrides(kv_lees(con, 'config')[0])
+            vorige, score = kv_lees(con, 'week')[0], kv_lees(con, 'score')[0] or {}
+            poging = kv_lees(con, 'week_poging')[0]
+            homey = control.homey_owns_learning(con, kv_lees, nu_ms)
+            stuurt = sturing_staat(con)['stuurt']
+            profiel, model = kv_lees(con, 'profiel')[0] or {}, kv_lees(con, 'model')[0] or {}
+            prijzen = kv_lees(con, 'source_prices')[0] or {}
+            voorspelling = kv_lees(con, 'source_forecast')[0]
+        if homey:
+            if handmatig:
+                raise control.BadRequest('het Homey-script doet de weekcontrole nog zelf')
+            return None
+        laatst = vorige.get('t') if isinstance(vorige, dict) else None
+        if not handmatig and not (stuurt and week.due(nu_ms, laatst, poging, get_tz(cfg.timezone))):
+            return None
+        with db() as con:
+            kv_zet(con, 'week_poging', nu_ms)
+        verslag, instellingen = week.review(
+            nu_ms, cfg, score, sources.daily_weather(cfg), profiel, model, prijzen, voorspelling, vorige,
+            CLAUDE_API_KEY, CLAUDE_MODEL)
+        with db() as con:
+            wie = 'Claude' if verslag['bron'].startswith('Claude') else 'weekcontrole'
+            geldend = {naam: getattr(cfg, t.attr) for naam, t in week.LIMITS.items()}
+            settings.write_config(con, kv_lees, kv_zet, instellingen, wie, verslag['waarom'], nu_ms, geldend)
+            kv_zet(con, 'week', verslag)
+            logboek = kv_lees(con, 'week_log')[0]
+            logboek = logboek if isinstance(logboek, list) else []
+            kv_zet(con, 'week_log', [*logboek, week.log_entry(verslag, instellingen)][-week.LOG_WEEKS:])
+        log.info('weekcontrole: %s', verslag['samenvatting'])
+        return verslag
+
+
+def week_lus():
+    while True:
+        time.sleep(WEEK_INTERVAL_S)
+        try:
+            weekcontrole()
+        except Exception:  # noqa: BLE001
+            log.exception('weekcontrole mislukt')
 
 
 def schaduw_plannen(p):
@@ -376,9 +442,18 @@ def api_dag(dag):
 def api_week():
     with db() as con:
         score, _ = kv_lees(con, 'score', {})
-        week, _ = kv_lees(con, 'week')
+        verslag, _ = kv_lees(con, 'week')
         week_log, _ = kv_lees(con, 'week_log', [])
-    return {'score': score or {}, 'week': week, 'week_log': week_log or []}
+        config_log, _ = kv_lees(con, settings.LOG_KEY, [])
+        homey = control.homey_owns_learning(con, kv_lees, int(time.time() * 1000))
+    return {'score': score or {}, 'week': verslag, 'week_log': week_log or [],
+            'config_log': (config_log or [])[-20:], 'claude': bool(CLAUDE_API_KEY),
+            'kan_draaien': bool(WACHTWOORD) and not homey}
+
+
+def api_weekcontrole(_p):
+    """De weekcontrole nu draaien, vanuit het dashboard."""
+    return {'week': weekcontrole(handmatig=True)}
 
 
 def api_schaduw():
@@ -556,8 +631,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         pad = urlparse(self.path).path
-        if pad == '/api/sturing':
-            return self.sturing()
+        if pad in DASHBOARD_ACTIES:
+            return self.dashboard_actie(DASHBOARD_ACTIES[pad])
         if pad not in ('/api/ingest', '/api/v1/stap', '/api/v1/status'):
             return self.stuur(404, {'fout': 'niet gevonden'})
         auth = self.headers.get('Authorization', '')
@@ -581,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
         schaduw_plannen(p)
         return self.stuur(200, antwoord)
 
-    def sturing(self):
+    def dashboard_actie(self, functie):
         """Wijzigen vanuit het dashboard: alleen met het wachtwoord, en alleen vanaf de eigen pagina.
         De eigen header kan een andere website niet meesturen, dus die kan niet stiekem iets instellen."""
         if not WACHTWOORD:
@@ -594,12 +669,15 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return None
         try:
-            return self.stuur(200, api_sturing_zet(p))
+            return self.stuur(200, functie(p))
         except control.BadRequest as e:
             return self.fout(400, str(e))
         except Exception:  # noqa: BLE001
-            log.exception('sturing wijzigen mislukt')
+            log.exception('actie vanuit het dashboard mislukt')
             return self.fout(500, 'interne fout, zie het log van de container')
+
+
+DASHBOARD_ACTIES = {'/api/sturing': api_sturing_zet, '/api/weekcontrole': api_weekcontrole}
 
 
 if __name__ == '__main__':
@@ -610,5 +688,8 @@ if __name__ == '__main__':
     if not TOKEN:
         log.warning('DASHBOARD_TOKEN is leeg, Homey kan dan niets aanleveren')
     init_db()
+    threading.Thread(target=week_lus, daemon=True, name='weekcontrole').start()
+    bron = f'met Claude ({CLAUDE_MODEL})' if CLAUDE_API_KEY else 'eigen berekening (geen CLAUDE_API_KEY)'
+    log.info('weekcontrole: %s', bron)
     log.info('Laadplanner %s luistert op poort %s, database %s', __version__, POORT, DB_PAD)
     ThreadingHTTPServer(('0.0.0.0', POORT), Handler).serve_forever()

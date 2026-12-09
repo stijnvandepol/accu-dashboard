@@ -15,11 +15,12 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from . import score as score_log
 from . import sources
 from .config import PlannerConfig
 from .core import AUTO, BatteryState, PlanError, PlanInput, PlanResult, make_plan
 from .shadow import Connect, DbCache, KvRead, KvWrite, _history, load_config
-from .timeutil import QUARTER_MS, format_minute, parse_iso, round_to
+from .timeutil import QUARTER_MS, format_minute, get_tz, parse_iso, round_to
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +29,9 @@ MAX_CLOCK_DIFFERENCE_MS = 5 * 60_000
 REFRESH_WAIT_S = 2.0  # how long a step waits for fresh prices and weather before planning from the cache
 STRATEGY_SAVINGS = 'maximale_besparing'
 STRATEGY_ZERO = 'nul_op_de_meter'
-STRATEGIES = (STRATEGY_SAVINGS, STRATEGY_ZERO)
+STRATEGY_SOLAR = 'eigen_verbruik_zon'  # never charge from the grid; store solar and choose when to use it
+STRATEGIES = (STRATEGY_SAVINGS, STRATEGY_SOLAR, STRATEGY_ZERO)
+HOMEY_OWNS_MS = 45 * 60_000  # while the old Homey script delivered its score log this recently, it keeps it
 OVERRIDE_ACTIONS = ('AUTO', 'VASTHOUDEN', 'LADEN')
 OVERRIDE_MAX_MS = 24 * 3_600_000
 OVERRIDE_SOURCES = ('dashboard', 'homey')
@@ -319,6 +322,8 @@ def step(
         if measured_now:
             kv_write(con, 'last_measurement', {'t': now, 'meting': measurement})
     strategy, override = state['strategie'], state['override']
+    if strategy == STRATEGY_SOLAR:
+        cfg = replace(cfg, grid_charging=False)
     refresher.refresh(now, cfg, REFRESH_WAIT_S)
     cache = DbCache(connect, kv_read, kv_write)
     try:
@@ -333,9 +338,50 @@ def step(
         result = replace(result, commands=[replace(c, reason=c.reason or reason) for c in result.commands])
     elif strategy == STRATEGY_ZERO:
         result = _zero_on_the_meter(result)
+    if measured_now:  # after strategy and override: the score counts what was really commanded
+        _keep_score(connect, kv_read, kv_write, now, quarter, cfg, measurement, result, plan_input)
     link = str(request.get('koppeling') or 'onbekende koppeling')[:40]
     answer = _response(now, cfg, strategy, result) | {'override': override}
     return answer, _storage_packet(now, quarter, request, cfg, result, link)
+
+
+def homey_owns_learning(con: Any, kv_read: KvRead, now: int) -> bool:
+    """True while the old Homey script still delivers its own score log and weekly review: the container
+    then leaves those alone, so the two never write the same data."""
+    delivered = _number(kv_read(con, 'homey_score_t')[0])
+    return delivered is not None and now - delivered < HOMEY_OWNS_MS
+
+
+def _keep_score(
+    connect: Connect,
+    kv_read: KvRead,
+    kv_write: KvWrite,
+    now: int,
+    quarter: str,
+    cfg: PlannerConfig,
+    measurement: dict,
+    result: PlanResult,
+    plan_input: PlanInput,
+) -> None:
+    """Adds the quarter to the score log. A failure here never costs the plan."""
+    try:
+        with connect() as con:
+            if homey_owns_learning(con, kv_read, now):
+                return
+            score, previous = score_log.update(
+                kv_read(con, 'score')[0],
+                kv_read(con, 'score_previous')[0],
+                now,
+                quarter,
+                get_tz(cfg.timezone),
+                measurement,
+                result,
+                plan_input.prices,
+            )
+            kv_write(con, 'score', score)
+            kv_write(con, 'score_previous', previous)
+    except Exception:  # noqa: BLE001
+        log.exception('scorelog bijwerken mislukt')
 
 
 def status(

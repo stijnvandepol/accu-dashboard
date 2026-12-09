@@ -5,6 +5,22 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+### Added
+- Score log in the container (forecast against reality, costs with and without batteries). It continues the log of
+  the Homey script and matches it on the test cases.
+- Weekly review in the container (port of `Laadplanner-Week.js`): Monday 05:30 local time with catch-up, optional
+  Claude (`CLAUDE_API_KEY`, `CLAUDE_MODEL`), the same checks on the answer. Same outcome as the Homey script on the
+  same input.
+- The consumption model with outside temperature is evaluated out of sample on the score log and only used when it
+  beats the hour profile.
+- Strategy *eigen verbruik zon*: never charge from the grid, only decide when to use stored solar.
+- Every change to the tuned settings is logged with who and why; shown on the Week tab, with a *Nu draaien* button.
+
+### Changed
+- While the old Homey script still delivers its own score log, the container leaves score log and review alone.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added

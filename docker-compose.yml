@@ -10,6 +10,8 @@ services:
     environment:
       DASHBOARD_TOKEN: ${DASHBOARD_TOKEN}
       DASHBOARD_WACHTWOORD: ${DASHBOARD_WACHTWOORD:-}   # leeg = dashboard zonder wachtwoord
+      CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}               # leeg = wekelijkse controle met de eigen berekening
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-}
       DASHBOARD_LAT: ${DASHBOARD_LAT:-52.1}
       DASHBOARD_LON: ${DASHBOARD_LON:-5.2}
       TZ: Europe/Amsterdam
