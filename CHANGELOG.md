@@ -5,6 +5,21 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Battery names are the same from every source. The server maps the names a source sends (`Venus1`, `Venus2`) to
+  the batteries of the profile, ignores unknown ones and keeps one entry per battery, so the tab *Nu* no longer
+  switches names or counts four batteries. The capacity shown comes from the profile, not from the packet. The
+  mapping is the profile field `battery_aliases` (in an export, not on the settings screen). The reference script
+  `Laadplanner.js` now sends the logical names (`accu-1`, `accu-2`).
+- An old error is no longer shown after a later successful delivery; `Laadplanner.js` clears `laadplan_fout`
+  after a successful push.
+- The tab *Dag* compares consumption and solar with the forecast over the same quarters only, and shows the forecast
+  for the whole day next to it.
+- `/api/dag` takes `dag=` (and still `d=`). A day without data is an empty day (`leeg`), never another day; a value
+  that is not a date is a 400.
+- Solar readings in the dark (the inverter reports nonsense at night) count as 0 on delivery by the link too, not only
+  in the hourly history.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

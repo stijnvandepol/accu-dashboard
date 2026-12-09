@@ -10,6 +10,9 @@ from typing import Any
 
 CONFIG_VERSION = 1
 
+# The Homey script of the reference household names its batteries Venus1 and Venus2 (lower case here).
+DEFAULT_BATTERY_ALIASES = {'venus1': 'accu-1', 'venus2': 'accu-2'}
+
 
 @dataclass(frozen=True)
 class BatteryConfig:
@@ -53,6 +56,8 @@ class PlannerConfig:
     # Same order as the reference script, so ties are decided the same way.
     batteries: tuple[BatteryConfig, ...] = (BatteryConfig('accu-2', 12), BatteryConfig('accu-1', 30))
     log_batteries: tuple[str, str] = ('accu-1', 'accu-2')  # battery per column group of the history rows
+    # other names a source may use for a battery (lower case) -> its logical name
+    battery_aliases: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BATTERY_ALIASES))
     hardware_min_pct: float = 12  # a higher min_pct is a reserve, also kept in AUTO
     timezone: str = 'Europe/Amsterdam'
     latitude: float = 52.1  # rough is enough; overridden from the environment
@@ -128,6 +133,17 @@ class PlannerConfig:
         day_factors = overrides.get('dagFactor')
         values['day_factors'] = dict(day_factors) if isinstance(day_factors, dict) else dict(self.day_factors)
         return replace(self, **values)
+
+
+def battery_name(config: PlannerConfig, name: Any) -> str | None:
+    """The logical battery name for a name a source sends: the profile's own name, or an alias of it.
+    None for a battery the profile does not know."""
+    if not isinstance(name, str):
+        return None
+    if name in {b.name for b in config.batteries}:
+        return name
+    target = config.battery_aliases.get(name.strip().lower())
+    return target if target in {b.name for b in config.batteries} else None
 
 
 def _number(value: Any) -> float | None:

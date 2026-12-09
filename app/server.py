@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, urlparse
 
 from planner import __version__, control, settings, shadow, sources, week
 from planner import score as score_log
+from planner.config import battery_name
 from planner.timeutil import get_tz
 
 log = logging.getLogger('laadplanner')
@@ -168,9 +169,26 @@ def zon_hoogte(t):
 # ---------------------------------------------------------------------
 # Ontvangen
 # ---------------------------------------------------------------------
+def eigen_accus(status, cfg):
+    """De accu's uit een status, onder hun naam in het profiel. Een andere naam van dezelfde accu (zoals
+    Venus1 van het oude Homey-script) wordt omgezet, een onbekende accu genegeerd en een accu telt maar een keer,
+    zodat de bronnen elkaar nooit aanvullen of optellen."""
+    uit = {}
+    for a in (status or {}).get('accus') or []:
+        naam = battery_name(cfg, a.get('naam')) if isinstance(a, dict) else None
+        if naam:
+            uit[naam] = {**a, 'naam': naam}
+    return list(uit.values())
+
+
 def verwerk(p):
     nu = datetime.now(timezone.utc)
     with _lock, db() as con:
+        cfg = settings.read_profile(con, kv_lees)
+        if isinstance(p.get('status'), dict):
+            p = {**p, 'status': {**p['status'], 'accus': eigen_accus(p['status'], cfg)}}
+        if isinstance(p.get('model'), dict):   # de capaciteit staat in het profiel, niet in wat er binnenkomt
+            p = {**p, 'model': {**p['model'], 'cap_kwh': capaciteit(cfg)}}
         # 1. Historie (eens per uur meegestuurd): accu_log en lp_log uit Homey
         hist = p.get('historie') or {}
         for rij in hist.get('accu_log') or []:
@@ -197,6 +215,8 @@ def verwerk(p):
         t = kw_tijd(m.get('t'))
         if t:
             w = {k: getal(m.get(k)) for k in KWARTIER_VELDEN if k != 'actie'}
+            if w.get('pv_w') is not None and zon_hoogte(t) <= 0:
+                w['pv_w'] = 0   # de omvormer geeft 's nachts onzin; de koppeling stuurt geen uurlog die dat herstelt
             w['actie'] = str(m['actie'])[:20] if m.get('actie') else None
             kwartier_upsert(con, t, w)
 
@@ -398,8 +418,35 @@ def met_verbruik(rijen):
 # ---------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------
+def capaciteit(cfg):
+    return round(sum(b.capacity_kwh for b in cfg.batteries if b.controlled), 2)
+
+
+FOUT_SAMEN_S = 120   # een fout van dezelfde run als de ontvangst hoort daar nog bij
+
+
+def actuele_fout(fout, laatste_ontvangst):
+    """De laatste fout, alleen als hij niet achterhaald is. Een fout van het oude Homey-script begint met zijn
+    tijd; is die ouder dan de laatste geslaagde ontvangst (op de marge van een run na), dan ging het daarna weer
+    goed. Een fout zonder tijd (een waarschuwing van het plan) wordt bij elke ontvangst vervangen en is dus actueel."""
+    if not isinstance(fout, str) or not fout.strip():
+        return None
+    try:
+        t = datetime.fromisoformat(fout[:24].replace('Z', '+00:00'))
+    except ValueError:
+        return fout
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    try:
+        ontvangen = datetime.fromisoformat(laatste_ontvangst)
+    except (TypeError, ValueError):
+        return fout
+    return fout if (t - ontvangen).total_seconds() > -FOUT_SAMEN_S else None
+
+
 def api_nu():
     with db() as con:
+        cfg = settings.read_profile(con, kv_lees)
         plan, plan_t = kv_lees(con, 'plan')
         status, _ = kv_lees(con, 'status')
         fout, _ = kv_lees(con, 'fout')
@@ -411,16 +458,44 @@ def api_nu():
         # de laatste 12 uur aan metingen, voor de grafiek naast het plan
         sinds = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime('%Y-%m-%dT%H:%M')
         rijen = met_verbruik(con.execute('SELECT * FROM kwartier WHERE t >= ? ORDER BY t', (sinds,)).fetchall())
+    if isinstance(status, dict):   # ook een status die bewaard is voor de namen gelijkgetrokken werden
+        status = {**status, 'accus': eigen_accus(status, cfg)}
+    model = {**model, 'cap_kwh': capaciteit(cfg)} if isinstance(model, dict) else model
+    capaciteiten = {b.name: b.capacity_kwh for b in cfg.batteries}
     return {'nu': datetime.now(timezone.utc).isoformat(), 'laatste_ontvangst': laatste, 'status': status,
-            'fout': fout, 'plan': plan, 'model': model, 'vandaag': vandaag,
-            'score_vandaag': (score or {}).get(vandaag), 'recent': rijen}
+            'fout': actuele_fout(fout, laatste), 'plan': plan, 'model': model, 'vandaag': vandaag,
+            'capaciteiten': capaciteiten, 'score_vandaag': (score or {}).get(vandaag), 'recent': rijen}
+
+
+def vergelijking(metingen, voorspelling):
+    """Werkelijk tegenover voorspeld, per soort alleen over de kwartieren die gemeten zijn. De voorspelling voor
+    de hele dag staat er los naast: een dag die nog bezig is, is anders altijd te hoog voorspeld."""
+    vsp = {r['t']: r for r in voorspelling}
+
+    def kwh(rijen, veld):
+        waarden = [r[veld] for r in rijen if r.get(veld) is not None]
+        return round(sum(waarden) / 4000, 2) if waarden else None
+
+    def soort(veld):   # 'verbruik_w' en 'pv_w' heten in de metingen en in de voorspelling hetzelfde
+        gemeten = [r for r in metingen if r.get(veld) is not None]
+        werkelijk = kwh(gemeten, veld)
+        zelfde = kwh([vsp[r['t']] for r in gemeten if r['t'] in vsp], veld)
+        afwijking = round((zelfde - werkelijk) / werkelijk * 100) if zelfde is not None and werkelijk else None
+        return {'kwartieren': len(gemeten), 'werkelijk': werkelijk, 'voorspeld': zelfde,
+                'afwijking_pct': afwijking, 'voorspeld_dag': kwh(list(vsp.values()), veld)}
+
+    return {'verbruik': soort('verbruik_w'), 'opwek': soort('pv_w')}
 
 
 def api_dag(dag):
+    """Eén lokale kalenderdag. Zonder datum de dag van vandaag; een datum zonder gegevens geeft een lege dag,
+    nooit een andere dag; iets dat geen datum is, is een fout van de vrager."""
+    if dag is None:
+        dag = lokale_dag(datetime.now(timezone.utc))
     try:
         datetime.strptime(dag, '%Y-%m-%d')
     except (TypeError, ValueError):
-        dag = lokale_dag(datetime.now(timezone.utc))
+        raise control.BadRequest('geen geldige datum (JJJJ-MM-DD)') from None
     van, tot = dag_grenzen(dag)
     with db() as con:
         rijen = con.execute('SELECT * FROM kwartier WHERE t >= ? AND t <= ? ORDER BY t', (van, tot)).fetchall()
@@ -437,8 +512,10 @@ def api_dag(dag):
         dagen = [r[0] for r in con.execute(
             "SELECT DISTINCT substr(t, 1, 10) FROM kwartier ORDER BY 1").fetchall()]
     metingen = [r for r in met_verbruik(rijen) if r['t'] < tot]
-    return {'dag': dag, 'van': van, 'tot': tot, 'metingen': metingen,
-            'voorspelling': [dict(r) for r in vsp] if bron else [], 'voorspelling_van': bron,
+    voorspelling = [dict(r) for r in vsp] if bron else []
+    return {'dag': dag, 'van': van, 'tot': tot, 'metingen': metingen, 'leeg': not metingen and not voorspelling,
+            'voorspelling': voorspelling, 'voorspelling_van': bron,
+            'vergelijking': vergelijking(metingen, voorspelling),
             'score': (score or {}).get(dag), 'eerste_dag': dagen[0] if dagen else None}
 
 
@@ -672,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/nu':
                 return self.stuur(200, api_nu())
             if u.path == '/api/dag':
-                return self.stuur(200, api_dag((q.get('d') or [None])[0]))
+                return self.stuur(200, api_dag((q.get('dag') or q.get('d') or [None])[0]))
             if u.path == '/api/week':
                 return self.stuur(200, api_week())
             if u.path == '/api/model':
@@ -687,6 +764,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_schaduw())
             if u.path == '/health':
                 return self.stuur(200, api_health())
+        except control.BadRequest as e:
+            return self.fout(400, str(e))
         except Exception:  # noqa: BLE001
             log.exception('fout bij GET %s', u.path)
             return self.fout(500, 'interne fout, zie het log van de container')

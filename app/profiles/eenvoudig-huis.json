@@ -14,6 +14,7 @@
         "controlled": true
       }
     ],
+    "battery_aliases": {},
     "main_fuse_a": 25,
     "roof_tilt": 30,
     "roof_azimuth": 0,
