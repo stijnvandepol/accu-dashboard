@@ -10,8 +10,8 @@ devices. It plans when your batteries charge from the grid, hold their charge or
 > (`homey/Accu-Uitvoerder.js`) only measures, checks the safety rules and executes. Switching is a choice you make
 > yourself, see [Let the container control](#let-the-container-control). Roadmap: [`docs/OPDRACHT.md`](docs/OPDRACHT.md).
 >
-> The dashboard is in Dutch for now, and the price source is Frank Energie (the Netherlands). Other suppliers and
-> batteries are planned; contributions are welcome.
+> The dashboard is in Dutch for now. It is made for the Netherlands; see [What is supported](#what-is-supported).
+> Contributions are welcome.
 
 ## How it works
 
@@ -32,6 +32,24 @@ Homey (script)                                       Container (this repo)
 
 Reference setup: two Marstek Venus E 3.0 (5.12 kWh each) via the Homey app *Marstek Venus Connector*,
 a HomeWizard P1 meter, solar panels, 3x25 A, Frank Energie.
+
+## What is supported
+
+| | Supported | Notes |
+|---|---|---|
+| Batteries | Marstek Venus E (driver `marstek_venus`) | The reference setup; runs daily. |
+| | Any battery whose Homey app has Homey's standard `target_power` (driver `homey_target_power`), for example Sessy | Written from Homey's documentation, **not tested on a device**. A target power has no end time: if the Homey script stops, the battery keeps its last power. Start with `LIVE = false`. |
+| Number of batteries | One or two | The history has two battery columns. |
+| Prices | Frank Energie (quarter prices, all-in) | Default. |
+| | Day-ahead prices through EnergyZero, with your own markup and energy tax | Hourly prices, for any dynamic contract. Fill in markup and tax yourself on the tab *Instellingen*. |
+| | Fixed tariff | One price per kWh and one for feed-in after net metering ends. |
+| Price forecast | EpexPredictor (NL) | Not used with a fixed tariff. |
+| Meter and solar | Any Homey device with `measure_power` | Phase currents are needed for the fuse check. |
+| Smart home | Homey Pro with HomeyScript | A real Homey app was researched: [`docs/homey-app.md`](docs/homey-app.md). |
+
+A new battery is a driver of a few lines in [`homey/Accu-Uitvoerder.js`](homey/Accu-Uitvoerder.js) (`read`, `auto`,
+`power`); a new price source is one function in [`app/planner/sources.py`](app/planner/sources.py) that returns the
+quarters of a day. Both are described in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Install
 
@@ -75,7 +93,7 @@ The household profile is stored in the database; on first start the reference ho
 **Instellingen** to make it yours (needs `DASHBOARD_WACHTWOORD`; without it the tab is read-only):
 
 - **Huis en accu's**: one or two batteries (name, reserve, capacity, power), main fuse, panel tilt and direction,
-  VAT, the end of net metering. The battery names must equal the logical names in *Accu-Uitvoerder*; that script
+  the price source with its markup, tax or fixed price, VAT, the end of net metering. The battery names must equal the logical names in *Accu-Uitvoerder*; that script
   also guards reserve, fuse and cold with its own values, so change those there too.
 - **Planner**: the twelve planner settings. The weekly review keeps tuning the first eight; a value you set by hand
   is its new starting point.
@@ -86,8 +104,8 @@ The household profile is stored in the database; on first start the reference ho
 - While the old Homey script still plans, the tab says so: the settings only count once *Accu-Uitvoerder* asks the
   container for the plan. Values you set by hand survive the old script's quarterly delivery.
 
-Not there yet: a step-by-step wizard, the time zone (the dashboard shows Dutch time), generating the Homey script with your token and names filled in, and other
-price sources than Frank Energie (so a fixed contract is approximated by the strategy *eigen verbruik zon*).
+Not there yet: a step-by-step wizard, the time zone (the dashboard shows Dutch time), solar per roof face, and
+generating the Homey script with your token and names filled in.
 
 ## Connect Homey
 
@@ -142,6 +160,15 @@ week at most. The result is on the **Week** tab, with a log of every change and 
 - It runs only while the container is in control. *Nu draaien* on the Week tab runs it by hand (needs the password).
 - The summary is shown in the dashboard; it is not posted on the Homey timeline, because the container never talks
   to Homey.
+
+### Advice for heating
+
+With *Advies voor voorverwarmen meesturen* on (tab *Instellingen*), the answer to the link holds advice for a heat
+pump or air conditioner: heat 1 or 1.5 degrees extra in a cheap quarter when power gets at least 25% more expensive
+within three hours. It is the rule of [`homey/referentie/Klimaat-Regelaar.js`](homey/referentie/Klimaat-Regelaar.js).
+The link keeps the advice that is valid now in the HomeyScript variable `laadplan_adviezen`
+(`[{ soort: 'voorverwarmen', graden: 1, tot, reden }]`, empty when there is none) for a script or flow of your own.
+Advice never changes what the batteries do.
 
 ### Strategy and manual override
 

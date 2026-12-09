@@ -196,6 +196,17 @@ Stand na 0.5.0: punt 2, 3 en 4 zijn gebouwd, plus het scorelog in de container. 
 4. Onderzoek een echte Homey-app (Homey Apps SDK) als alternatief voor het script: installeren uit de app store is voor
    anderen veel makkelijker dan een script plakken. Het protocol van paragraaf 7 blijft gelijk.
 
+Stand na 0.7.0:
+- punt 1: de repo is openbaar met MIT-licentie, `CONTRIBUTING.md`, `SECURITY.md`, issue-sjablonen, versienummers en
+  changelog; de README zegt wat ondersteund is. Nog open, ter beslissing van de eigenaar: de geschiedenis bevat de
+  Homey-apparaat-id's van het referentiehuis (in de eerste commits) en een privé-mailadres als auteur van commits.
+  Weghalen vraagt het herschrijven van de geschiedenis van een openbare repo. Ook open: de Nederlandse namen in
+  `app/server.py` en het dashboard naar het Engels (paragraaf 9.2);
+- punt 2: tweede prijsbron (day-ahead via EnergyZero, en een vast tarief) en tweede driver (`homey_target_power`,
+  niet op een apparaat getest);
+- punt 3: advies "voorverwarmen" in `adviezen`, standaard uit. De Klimaat-Regelaar zelf is niet aangepast;
+- punt 4: onderzocht in `docs/homey-app.md`; niets gebouwd.
+
 ---
 
 ## 7. Protocol tussen de Homey-koppeling en de container (v1)
@@ -246,6 +257,9 @@ Toegevoegd bij de bouw (0.3.0), zonder iets bestaands te wijzigen: het antwoord 
 teksten, bijvoorbeeld "accu-1 laadt niet terwijl dat wel de opdracht was"); `historie` heeft de vorm
 `{ "accu_log": [...] }` (de rijen van het script Accu-Logboek); alleen de plan-regel van het lopende kwartier heeft de
 actie per accu (index 7). `400` = verzoek klopt niet, `503` = nu geen plan mogelijk (bijvoorbeeld geen prijzen).
+Sinds 0.7.0: een advies in `adviezen` is `{ "soort": "voorverwarmen", "apparaat": "verwarming", "graden": 1.0,
+"tot": "2026-12-09T09:45:00Z", "reden": "..." }`; de koppeling negeert adviezen waarvan `tot` voorbij is en
+onbekende soorten mogen worden overgeslagen. De lijst is leeg zolang de instelling uit staat.
 Sinds 0.4.0: het antwoord op `stap` heeft ook `override` (de geldende handmatige override of `null`). Het antwoord op
 `status` heeft, als er opdrachten zijn, ook `override` en `strategie`. De opdrachten bij `status` zijn berekend met de
 meting van de laatste `stap` (hooguit 20 minuten oud); is die er niet, dan komt de wijziging bij de volgende `stap`.
