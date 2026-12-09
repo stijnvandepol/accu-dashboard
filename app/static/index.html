@@ -35,6 +35,31 @@
         </div>
         <div class="tegels" id="tegels-nu"></div>
       </div>
+      <div class="kaart" id="kaart-sturing">
+        <div class="kaart-kop"><h2>Sturing</h2><span class="kaart-sub" id="sturing-sub"></span></div>
+        <div class="sturing">
+          <label>Strategie
+            <select id="sturing-strategie">
+              <option value="maximale_besparing">Maximale besparing (plan volgen)</option>
+              <option value="nul_op_de_meter">Alleen nul op de meter</option>
+            </select>
+          </label>
+          <span class="sturing-groep" role="group" aria-label="Handmatig ingrijpen">
+            <span>Handmatig</span>
+            <select id="sturing-duur" aria-label="Duur">
+              <option value="60">1 uur</option>
+              <option value="120" selected>2 uur</option>
+              <option value="240">4 uur</option>
+              <option value="480">8 uur</option>
+            </select>
+            <button class="knop" data-override="LADEN">Laden</button>
+            <button class="knop" data-override="VASTHOUDEN">Vasthouden</button>
+            <button class="knop" data-override="AUTO">Nul op de meter</button>
+            <button class="knop" id="sturing-opheffen">Opheffen</button>
+          </span>
+        </div>
+        <p class="tekst" id="sturing-tekst"></p>
+      </div>
       <div class="kaart">
         <div class="kaart-kop"><h2>Prijs en plan</h2><span class="kaart-sub" id="plan-sub"></span></div>
         <div class="grafiek" id="g-plan-prijs"></div>

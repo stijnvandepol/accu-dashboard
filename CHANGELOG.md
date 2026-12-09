@@ -5,6 +5,18 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+### Added
+- Manual override (*Laden*, *Vasthouden*, *Nul op de meter*, for a set time) and a choice of strategy, from the
+  dashboard (card *Sturing*, needs `DASHBOARD_WACHTWOORD`) and from a Homey flow (`override LADEN 120`).
+- `POST /api/v1/status`: the link's optional call every minute; it returns new commands only when the strategy or
+  override changed, so a change takes effect within a minute instead of at the next quarter.
+- The safety rules keep applying to an override; it ends by itself after at most a day.
+
+### Fixed
+- The notice bar at the top of the dashboard showed as an empty bar when there was nothing to report.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

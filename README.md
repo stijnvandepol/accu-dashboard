@@ -109,8 +109,18 @@ after an outage.
 **Roll back:** put *Laadplanner* back in the flow instead of *Accu-Uitvoerder*. Nothing else changes; the container
 goes back to watching.
 
-Not built yet: the per-minute status call, manual overrides from the dashboard or Homey, and choosing a strategy in
-the dashboard (the strategy *nul op de meter* exists, but can only be set in the database).
+### Strategy and manual override
+
+With the container in control you can steer it yourself:
+
+- **Dashboard** (tab *Nu*, card *Sturing*): choose the strategy (*maximale besparing* follows the plan, *alleen nul
+  op de meter* lets the batteries only follow the meter), or override by hand for 1 to 8 hours: *Laden*,
+  *Vasthouden* or *Nul op de meter*. This needs `DASHBOARD_WACHTWOORD`; without a password the card is read-only.
+- **Homey**: start *Accu-Uitvoerder* from a flow with the argument `override LADEN 120` (action and minutes; also
+  `VASTHOUDEN` or `AUTO`), and `override uit` to end it. Handy for a button or a voice command.
+- An override ends by itself (a day at most), and the safety rules keep applying to it.
+- A change takes effect at the next quarter. To make it take effect within a minute, add a flow that starts
+  *Accu-Uitvoerder* every minute with the argument `status`. That run only acts when something changed.
 
 ## Dashboard
 
