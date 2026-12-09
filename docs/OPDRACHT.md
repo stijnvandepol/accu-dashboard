@@ -198,14 +198,16 @@ Stand na 0.5.0: punt 2, 3 en 4 zijn gebouwd, plus het scorelog in de container. 
 
 Stand na 0.7.0:
 - punt 1: de repo is openbaar met MIT-licentie, `CONTRIBUTING.md`, `SECURITY.md`, issue-sjablonen, versienummers en
-  changelog; de README zegt wat ondersteund is. Nog open, ter beslissing van de eigenaar: de geschiedenis bevat de
-  Homey-apparaat-id's van het referentiehuis (in de eerste commits) en een privé-mailadres als auteur van commits.
-  Weghalen vraagt het herschrijven van de geschiedenis van een openbare repo. Ook open: de Nederlandse namen in
-  `app/server.py` en het dashboard naar het Engels (paragraaf 9.2);
+  changelog; de README zegt wat ondersteund is. De geschiedenis is opgeschoond op verzoek van de eigenaar. Nog
+  open: de Nederlandse namen in `app/server.py` en het dashboard naar het Engels (paragraaf 9.2);
 - punt 2: tweede prijsbron (day-ahead via EnergyZero, en een vast tarief) en tweede driver (`homey_target_power`,
   niet op een apparaat getest);
-- punt 3: advies "voorverwarmen" in `adviezen`, standaard uit. De Klimaat-Regelaar zelf is niet aangepast;
+- punt 3: advies "voorverwarmen" in `adviezen`, standaard uit;
 - punt 4: onderzocht in `docs/homey-app.md`; niets gebouwd.
+
+Vervallen op verzoek van de eigenaar (9 december 2026), dus niet meer open: de setup-wizard in stappen, het
+genereren van het Homey-script met token en namen, zon per dakvlak, de Klimaat-Regelaar het advies laten lezen, en
+het bouwen van de Homey-app.
 
 ---
 

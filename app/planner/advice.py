@@ -31,7 +31,9 @@ def preheat(rows: Sequence[Sequence[Any]], quarter_ms: int) -> list[dict[str, An
     if len(coming) < MIN_QUARTERS or parse_minute(coming[0][0]) != quarter_ms:
         return []
     if coming[0][1] == DISCHARGE:
-        return []  # the batteries feed the house now: extra heating would drain them for warmth
+        # the plan discharges now: extra heating would drain the batteries for warmth. (The reference script looks
+        # at the measured battery power instead, so it also skips this in AUTO; a reader can add that check.)
+        return []
     prices = [r[4] for r in coming]
     now = prices[0]
     cheap_up_to = sorted(prices)[len(prices) // 4]

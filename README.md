@@ -38,7 +38,7 @@ a HomeWizard P1 meter, solar panels, 3x25 A, Frank Energie.
 | | Supported | Notes |
 |---|---|---|
 | Batteries | Marstek Venus E (driver `marstek_venus`) | The reference setup; runs daily. |
-| | Any battery whose Homey app has Homey's standard `target_power` (driver `homey_target_power`), for example Sessy | Written from Homey's documentation, **not tested on a device**. A target power has no end time: if the Homey script stops, the battery keeps its last power. Start with `LIVE = false`. |
+| | Any battery whose Homey app has Homey's standard `target_power` (driver `homey_target_power`) | Written from Homey's documentation, **not tested on a device or with a specific brand**. A target power has no end time: if the Homey script stops, the battery keeps its last power. Start with `LIVE = false`. |
 | Number of batteries | One or two | The history has two battery columns. |
 | Prices | Frank Energie (quarter prices, all-in) | Default. |
 | | Day-ahead prices through EnergyZero, with your own markup and energy tax | Hourly prices, for any dynamic contract. Fill in markup and tax yourself on the tab *Instellingen*. |
@@ -104,8 +104,8 @@ The household profile is stored in the database; on first start the reference ho
 - While the old Homey script still plans, the tab says so: the settings only count once *Accu-Uitvoerder* asks the
   container for the plan. Values you set by hand survive the old script's quarterly delivery.
 
-Not there yet: a step-by-step wizard, the time zone (the dashboard shows Dutch time), solar per roof face, and
-generating the Homey script with your token and names filled in.
+Not there: the time zone (the dashboard shows Dutch time), solar per roof face, and a step-by-step wizard; you fill
+in the settings on this tab and the names and token in the Homey script by hand.
 
 ## Connect Homey
 
@@ -168,7 +168,9 @@ pump or air conditioner: heat 1 or 1.5 degrees extra in a cheap quarter when pow
 within three hours. It is the rule of [`homey/referentie/Klimaat-Regelaar.js`](homey/referentie/Klimaat-Regelaar.js).
 The link keeps the advice that is valid now in the HomeyScript variable `laadplan_adviezen`
 (`[{ soort: 'voorverwarmen', graden: 1, tot, reden }]`, empty when there is none) for a script or flow of your own.
-Advice never changes what the batteries do.
+Advice never changes what the batteries do. It is not given in a quarter in which the plan discharges; in `AUTO`
+the batteries can feed the house too, so check the battery power yourself if that matters. Check `tot` as well: when
+the link stops running, the last advice stays in the variable.
 
 ### Strategy and manual override
 

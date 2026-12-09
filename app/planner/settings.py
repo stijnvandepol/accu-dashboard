@@ -75,7 +75,7 @@ PROFILE_NUMBERS: dict[str, tuple[float, float, str]] = {
     'vat': (0, 0.3, 'Btw (0,21 = 21%)'),
     'feed_in_markup': (0, 0.2, 'Opslag op teruglevering na salderen, per kWh (EUR)'),
     'price_markup': (0, 0.2, 'Day-ahead: inkoopopslag per kWh incl. btw (EUR)'),
-    'price_energy_tax': (0, 0.3, 'Day-ahead: energiebelasting per kWh incl. btw (EUR)'),
+    'price_energy_tax': (0, 0.3, 'Day-ahead: energiebelasting per kWh incl. btw (EUR; 0,11 in 2026)'),
     'fixed_price': (0.01, 1, 'Vast tarief: prijs per kWh, alles inbegrepen (EUR)'),
     'fixed_feed_in': (0, 1, 'Vast tarief: vergoeding per teruggeleverde kWh na salderen (EUR)'),
 }

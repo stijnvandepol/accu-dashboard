@@ -57,7 +57,7 @@ const tests = {
   async 'second driver: a battery with Homey target power'() {
     const S = 'homey-id-sessy';
     const batteries = "[{ name: 'accu-1', id: 'homey-id-sessy', driver: 'homey_target_power', min: 20, maxW: 1700 }]";
-    const home = soc => ({ ...devices(), [S]: { measure_battery: soc, measure_power: -300, 'meter_power.charged': 12.5, 'meter_power.discharged': 9 } });
+    const home = (soc, mode = { target_power_mode: 'homey' }) => ({ ...devices(), [S]: { measure_battery: soc, measure_power: -300, 'meter_power.charged': 12.5, 'meter_power.discharged': 9, ...mode } });
     const sets = r => r.sets.map(x => x.deviceId.replace('homey-id-', '') + ' ' + x.capabilityId + ' ' + x.value);
     let r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'LADEN', 2500)])), nowMs: NOW, batteries });
     assert.deepStrictEqual(r.request.body.meting.accus, [{ naam: 'accu-1', soc: 50, w: -300, noodstroom_w: null, temp: null, stil_s: null, geladen_kwh: 12.5, ontladen_kwh: 9, laatste_opdracht: null }]);
@@ -75,6 +75,16 @@ const tests = {
     assert.deepStrictEqual(sets(r), ['sessy target_power_mode device'], 'no container and no stored plan: back to its own logic');
     r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'LADEN', 2500)])), nowMs: NOW, batteries, failing: [S] });
     assert.ok(r.summary.includes('accu-1 MISLUKT'));
+    // the app names its own mode differently: set per battery
+    const named = batteries.replace('maxW: 1700', "maxW: 1700, autoMode: 'self_use'");
+    r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'AUTO')])), nowMs: NOW, batteries: named, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
+    assert.deepStrictEqual(sets(r), ['sessy target_power_mode self_use']);
+    // no mode capability at all: Homey always decides, and AUTO can only mean stand still
+    r = await runLink({ devices: home(50, {}), fetch: ok(answer([command('accu-1', 'LADEN', 1000)])), nowMs: NOW, batteries });
+    assert.deepStrictEqual(sets(r), ['sessy target_power 1000']);
+    r = await runLink({ devices: home(50, {}), fetch: ok(answer([command('accu-1', 'AUTO')])), nowMs: NOW, batteries, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
+    assert.deepStrictEqual(sets(r), ['sessy target_power 0']);
+    assert.ok(notices(r).some(t => t.includes('geen eigen regeling')));
     r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'LADEN', 2500)])), nowMs: NOW, batteries, live: false });
     assert.deepStrictEqual(sets(r), [], 'trial mode touches nothing');
   },

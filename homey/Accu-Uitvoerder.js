@@ -71,9 +71,11 @@ const DRIVERS = {
     // in passive mode a negative power means charging (tested 8 Dec 2026)
     power: (id, w) => card(id, 'marstek_passive_mode', { power: -w, seconds: COMMAND_SECONDS }),
   },
-  // Any battery whose Homey app has Homey's standard capabilities for power control (Homey 12.13 or newer; among
-  // others Sessy and the AECC plug-in batteries): target_power in W, + = charging, - = discharging, and
-  // target_power_mode, 'homey' = Homey decides, 'device' = the battery's own logic (zero on the meter).
+  // Any battery whose Homey app has Homey's standard capability for power control (Homey 12.13 or newer):
+  // target_power in W, + = charging, - = discharging. Most also have target_power_mode: 'homey' = Homey decides,
+  // and another value for the battery's own logic (zero on the meter). That value is 'device' by default, but an
+  // app may name it differently: look it up in the device and set autoMode per battery in BATTERIES when it
+  // differs. A battery without target_power_mode has no logic of its own: AUTO then holds it at 0 W.
   // Written from Homey's documentation, NOT TESTED ON A DEVICE: run it with LIVE = false first and check the
   // direction with a small power. Mind: a target power has no end time. If this script stops running, the battery
   // keeps its last power until you or its app change the mode; the Marstek driver falls back by itself.
@@ -86,8 +88,12 @@ const DRIVERS = {
       geladen_kwh: val(c, 'meter_power.charged') != null ? val(c, 'meter_power.charged') : val(c, 'meter_power.imported'),
       ontladen_kwh: val(c, 'meter_power.discharged') != null ? val(c, 'meter_power.discharged') : val(c, 'meter_power.exported'),
     }),
-    auto: id => setCap(id, 'target_power_mode', 'device'),
-    power: async (id, w) => { await setCap(id, 'target_power_mode', 'homey'); await setCap(id, 'target_power', w); },
+    auto: (id, b) => {
+      if (hasMode(b)) return setCap(id, 'target_power_mode', b.autoMode || 'device');
+      report(b.name + ' heeft geen eigen regeling (geen target_power_mode): AUTO houdt hem op 0 W');
+      return setCap(id, 'target_power', 0);
+    },
+    power: async (id, w, b) => { if (hasMode(b)) await setCap(id, 'target_power_mode', 'homey'); await setCap(id, 'target_power', w); },
   },
 };
 
@@ -114,6 +120,7 @@ async function setCap(id, capability, value) {
   try { return await Homey.devices.setCapabilityValue(o); }
   catch (e) { await wait(2000); return await Homey.devices.setCapabilityValue(o); }
 }
+const hasMode = b => Object.prototype.hasOwnProperty.call(b.caps || {}, 'target_power_mode');
 // Record an error or warning and post it on the Homey timeline (the same text at most once per 6 hours).
 const report = text => {
   if (!LIVE) { console.log('Melding (proef, niet geplaatst): ' + text); return; }
@@ -157,7 +164,8 @@ let previous = global.get('laadplan_actie');
 previous = previous && typeof previous === 'object' ? { ...previous } : {};
 for (const b of BATTERIES) {
   b.api = Object.assign({}, DRIVERS[b.driver], b.maxW ? { maxW: b.maxW } : {});
-  b.now = b.api.read(await caps(b.id));
+  b.caps = await caps(b.id);
+  b.now = b.api.read(b.caps);
   b.previous = previous[b.name] || previous[b.id] || null;   // the old Laadplanner script stored by device id
 }
 const phases = ['l1', 'l2', 'l3'].map(f => val(meterCaps, 'measure_current.' + f));
@@ -248,10 +256,10 @@ await Promise.all(BATTERIES.map(async b => {
       else if (power < maxW) note = ' ' + power + ' W';
     }
 
-    if (action === 'LADEN') await run(() => b.api.power(b.id, power));
-    else if (action === 'ONTLADEN') await run(() => b.api.power(b.id, -Math.max(MIN_CHARGE_W, power)));
-    else if (action === 'VASTHOUDEN') await run(() => b.api.power(b.id, 0));
-    else if (b.previous !== 'AUTO' || now.getMinutes() < 15) await run(() => b.api.auto(b.id));   // repeat AUTO every hour
+    if (action === 'LADEN') await run(() => b.api.power(b.id, power, b));
+    else if (action === 'ONTLADEN') await run(() => b.api.power(b.id, -Math.max(MIN_CHARGE_W, power), b));
+    else if (action === 'VASTHOUDEN') await run(() => b.api.power(b.id, 0, b));
+    else if (b.previous !== 'AUTO' || now.getMinutes() < 15) await run(() => b.api.auto(b.id, b));   // repeat AUTO every hour
 
     previous[b.name] = action;
     delete previous[b.id];

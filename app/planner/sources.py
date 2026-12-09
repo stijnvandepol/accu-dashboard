@@ -302,6 +302,10 @@ def daily_weather(cfg: PlannerConfig) -> dict[str, dict[str, float | None]]:
 
 def refresh(now_ms: int, cfg: PlannerConfig, cache: Cache) -> None:
     """Brings all caches up to date; can take seconds per source."""
+    status = cache.get(STATUS_KEY) or {}
+    unused = [name for name in _DAY_SOURCES if name != cfg.price_source and name in status]
+    if unused:  # a price source no longer in use must not keep reporting an old failure
+        cache.set(STATUS_KEY, {name: state for name, state in status.items() if name not in unused})
     prices(now_ms, cfg, cache)
     forecast(now_ms, cfg, cache)
     irradiance(now_ms, cfg, cache)
