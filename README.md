@@ -59,6 +59,7 @@ Your data lives in `./data`; include that folder in your backups.
 | Variable | Default | Meaning |
 |---|---|---|
 | `DASHBOARD_TOKEN` | *(required)* | Shared secret; Homey sends it with every packet. |
+| `DASHBOARD_WACHTWOORD` | *(empty)* | Password for the dashboard; the browser asks for it (any user name). Empty = no password. |
 | `DASHBOARD_LAT`, `DASHBOARD_LON` | `52.1`, `5.2` | Location, roughly; used for the solar forecast and night filtering. |
 | `DASHBOARD_SCHADUW` | `1` | `0` turns shadow mode off. Shadow mode needs internet access. |
 | `DASHBOARD_PORT` | `8080` | Port inside the container. |
@@ -123,8 +124,13 @@ Every chart has a *Tabel* button with the same numbers.
 
 ## Security
 
-Meant for a home network: reading needs no login, sending data needs the token. Do not expose it to the internet
-without an access layer in front (Cloudflare Access, a VPN). See [`SECURITY.md`](SECURITY.md).
+- **Dashboard:** set `DASHBOARD_WACHTWOORD` and the browser asks for a password before it shows anything. Without
+  it, everyone on your network can read the dashboard. `/health` always stays open (version and status only).
+- **Homey:** sending data and asking for commands needs `DASHBOARD_TOKEN`.
+- The password and token travel unencrypted over plain HTTP, which is fine inside your home network. Do not expose
+  the port to the internet without HTTPS and an access layer in front (Cloudflare Access, a VPN).
+
+See [`SECURITY.md`](SECURITY.md).
 
 ## Development
 
