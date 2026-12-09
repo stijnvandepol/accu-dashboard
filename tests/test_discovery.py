@@ -104,7 +104,9 @@ class Unit(unittest.TestCase):
 
     def test_a_script_without_the_blocks_is_refused(self):
         with self.assertRaises(RuntimeError):
-            discovery.fill_script('const METER = 1;', discovery.checked_mapping(CHOICE, DEVICES, ['accu-1', 'accu-2']), {})
+            discovery.fill_script(
+                'const METER = 1;', discovery.checked_mapping(CHOICE, DEVICES, ['accu-1', 'accu-2']), {}
+            )
 
 
 class Http(unittest.TestCase):
