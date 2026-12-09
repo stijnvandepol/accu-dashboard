@@ -121,6 +121,8 @@ class PlanResult:
     solar_now_w: float
     solar_log: list[list]  # solar rows including this quarter
     actions: dict[str, str]  # action per battery after this plan
+    # per plan row: (consumption kWh, solar kWh, buy price, sell price), for the score log
+    forecast: list[tuple[float, float, float, float]] = field(default_factory=list)
 
 
 class PlanError(Exception):
@@ -234,6 +236,7 @@ def make_plan(inp: PlanInput) -> PlanResult:
         solar_now_w=solar_now,
         solar_log=solar_log,
         actions=actions,
+        forecast=[(s.consumption, s.solar, s.buy, s.sell) for s in slots],
     )
 
 
@@ -477,7 +480,8 @@ class _Optimizer:
         self.max_kwh = fleet.max_kwh_per_quarter
         self.taper_from = fleet.capacity_kwh * min(cfg.charge_taper_from_pct, cfg.soc_max_pct) / 100
         self.n_batteries = len(fleet.members)
-        self.actions = [AUTO, HOLD, CHARGE] + ([SELL] if cfg.allow_selling else [])
+        charge = [CHARGE] if cfg.grid_charging else []  # strategy 'own solar': never charge on purpose
+        self.actions = [AUTO, HOLD, *charge] + ([SELL] if cfg.allow_selling else [])
         # what is left at the end is worth the lowest buy price, so it does not charge on a gamble
         self.end_price = min(s.buy for s in slots)
 
