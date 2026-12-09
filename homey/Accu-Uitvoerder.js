@@ -4,6 +4,12 @@
 // The container plans; this script measures, asks the container what to do, checks the answer against the
 // safety rules and executes it. Start it every quarter from a flow (as the Laadplanner script was).
 //
+// Started with an argument (flow card "run script with argument") it does something else:
+//   status              every minute: picks up a change made in the dashboard (strategy, manual override)
+//                       within a minute instead of at the next quarter. Optional.
+//   override LADEN 120  manual override from a Homey flow: LADEN, VASTHOUDEN or AUTO, for so many minutes
+//   override uit        ends the override
+//
 //   1. Measure : meter, batteries and solar, by the logical names in the settings below.
 //   2. Ask     : POST /api/v1/stap; the answer holds a command per battery and the plan.
 //   3. Check   : the safety rules here always win (fuse, reserve, cold), whatever the container says.
@@ -17,6 +23,7 @@
 //   laadplan_actie    last command per battery
 //   laadplan_fout     last error or warning (also posted on the timeline)
 //   uitvoerder_cache  last answer of the container, for the fallback
+//   laadplan_override manual override set from Homey: { actie, tot }
 //   accu_log          quarter measurements kept by the script Accu-Logboek; sent once an hour
 // =====================================================================
 
@@ -63,9 +70,10 @@ const DRIVERS = {
 };
 
 // ---------- helpers ----------
-const VERSION = 'homeyscript 1.0';
+const VERSION = 'homeyscript 1.1';
 const PROTOCOL = 1;
 const ACTIONS = ['AUTO', 'VASTHOUDEN', 'LADEN', 'ONTLADEN'];
+const OVERRIDE_ACTIONS = ['AUTO', 'VASTHOUDEN', 'LADEN'];
 const QUARTER_MS = 15 * 60000;
 const now = new Date();
 const quarter = new Date(Math.floor(now.getTime() / QUARTER_MS) * QUARTER_MS).toISOString().slice(0, 16);
@@ -92,6 +100,28 @@ const report = text => {
     .catch(e => console.log('Melding plaatsen mislukt: ' + e.message));
 };
 
+// ---------- what was asked: a quarter step, a status call or an override ----------
+const argument = String((typeof args !== 'undefined' && args[0]) || '').trim().split(/\s+/);
+const mode = argument[0] === 'status' || argument[0] === 'override' ? 'status' : 'step';
+if (argument[0] === 'override') {
+  const minutes = Math.min(Number(argument[2]), 24 * 60);   // an override lasts a day at most
+  if (argument[1] === 'uit') { if (LIVE) global.set('laadplan_override', null); }
+  else if (OVERRIDE_ACTIONS.includes(argument[1]) && minutes > 0) {
+    if (LIVE) global.set('laadplan_override', { actie: argument[1], tot: new Date(now.getTime() + minutes * 60000).toISOString() });
+  } else return 'Onbekende override, gebruik bijvoorbeeld: override LADEN 120, of: override uit';
+}
+// the override set from Homey, as long as it lasts
+let override = global.get('laadplan_override');
+if (!override || !OVERRIDE_ACTIONS.includes(override.actie) || !(new Date(override.tot).getTime() > now.getTime())) override = null;
+const post = async (path, body) => {
+  const res = await Promise.race([
+    fetch(CONTAINER_URL.replace(/\/$/, '') + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + CONTAINER_TOKEN }, body: JSON.stringify(body) }),
+    wait(TIMEOUT_MS).then(() => { throw new Error('geen antwoord binnen ' + TIMEOUT_MS / 1000 + ' s'); }),
+  ]);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+};
+
 // ---------- 1. measure ----------
 const meterCaps = await caps(METER.id);
 const solarCaps = await Promise.all(SOLAR.map(s => caps(s.id)));
@@ -114,16 +144,25 @@ const measurement = {
 const validAnswer = a => a && a.v === PROTOCOL && Array.isArray(a.opdrachten) && Array.isArray(a.plan)
   && a.opdrachten.every(o => o && typeof o.naam === 'string' && (!o.geldig_tot || new Date(o.geldig_tot).getTime() > now.getTime()));
 let answer = null, source = 'container';
-if (CONTAINER_URL) {
+if (mode === 'status') {
+  // every minute: only act when the container has new commands (strategy or override changed)
+  if (!CONTAINER_URL) return 'Status: geen container ingesteld';
+  let changed;
+  try {
+    const request = { v: PROTOCOL, t: now.toISOString(), koppeling: VERSION };
+    if (override) request.override = { actie: override.actie, tot: override.tot, bron: 'homey' };
+    changed = await post('/api/v1/status', request);
+  } catch (e) {
+    return 'Status: container niet bereikbaar (' + e.message + '); het kwartier regelt de terugval';
+  }
+  if (!changed || !Array.isArray(changed.opdrachten)) return 'Status ' + now.toISOString().slice(11, 16) + ' UTC | geen wijziging';
+  answer = { opdrachten: changed.opdrachten, plan: null };
+  source = 'container, gewijzigde sturing';
+} else if (CONTAINER_URL) {
   try {
     const request = { v: PROTOCOL, t: now.toISOString(), kwartier: quarter, koppeling: VERSION, meting: measurement, historie: null };
     if (now.getMinutes() < 15) request.historie = { accu_log: global.get('accu_log') || [] };   // once an hour, to recover after an outage
-    const res = await Promise.race([
-      fetch(CONTAINER_URL.replace(/\/$/, '') + '/api/v1/stap', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + CONTAINER_TOKEN }, body: JSON.stringify(request) }),
-      wait(TIMEOUT_MS).then(() => { throw new Error('geen antwoord binnen ' + TIMEOUT_MS / 1000 + ' s'); }),
-    ]);
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    answer = await res.json();
+    answer = await post('/api/v1/stap', request);
     if (!validAnswer(answer)) throw new Error('onverwacht antwoord');
     if (LIVE) global.set('uitvoerder_cache', { t: now.getTime(), antwoord: answer });
   } catch (e) {

@@ -351,8 +351,36 @@
     $('t-schaduw').replaceChildren(rijen.length ? G.tabel(['Kwartier', 'Homey', 'Container', 'Toelichting'], rijen, [3]) : document.createTextNode(''));
   }
 
+  // ---------- sturing: strategie en handmatig ingrijpen ----------
+  const ACTIE_NAAM = { LADEN: 'laden', VASTHOUDEN: 'vasthouden', AUTO: 'nul op de meter' };
+  function toonSturing(d) {
+    const o = d.override;
+    $('sturing-strategie').value = d.strategie;
+    document.querySelectorAll('#kaart-sturing select, #kaart-sturing button').forEach(e => { e.disabled = !d.kan_wijzigen; });
+    document.querySelectorAll('[data-override]').forEach(b => b.setAttribute('aria-pressed', String(!!o && o.actie === b.dataset.override)));
+    if (d.kan_wijzigen) $('sturing-opheffen').disabled = !o;
+    $('sturing-sub').textContent = o ? 'handmatig: ' + ACTIE_NAAM[o.actie] : (d.strategie === 'nul_op_de_meter' ? 'alleen nul op de meter' : 'volgt het plan');
+    $('sturing-tekst').textContent = !d.kan_wijzigen
+      ? 'Alleen lezen. Stel DASHBOARD_WACHTWOORD in om hier de strategie te kiezen of handmatig in te grijpen.'
+      : o ? 'Handmatig ' + ACTIE_NAAM[o.actie] + ' tot ' + fTijd.format(new Date(o.tot)) + (o.bron === 'homey' ? ' (ingesteld in Homey)' : '') + '. Daarna volgt de planner weer de strategie. De veiligheidsregels (zekering, reserve, kou) blijven gelden.'
+        : 'Een wijziging gaat in bij de eerstvolgende melding van Homey: binnen een minuut, of anders bij het volgende kwartier.';
+    if (d.kan_wijzigen && !d.stuurt) $('sturing-tekst').textContent = 'Let op: de container stuurt nu niet (geen stap van de Accu-Uitvoerder in de laatste 20 minuten). ' + (o || d.strategie !== 'maximale_besparing' ? 'Wat hier is ingesteld gaat pas gelden zodra de container stuurt.' : 'Wat je hier instelt gaat pas gelden zodra de container stuurt.');
+  }
+  async function laadSturing() { toonSturing(await haal('/api/sturing')); }
+  async function zetSturing(wijziging) {
+    const r = await fetch('/api/sturing', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Laadplanner': '1' }, body: JSON.stringify(wijziging) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { const m = $('melding'); m.hidden = false; m.textContent = 'Wijzigen mislukt: ' + (d.fout || 'server gaf ' + r.status); return; }
+    $('melding').hidden = true;
+    toonSturing(d);
+  }
+  $('sturing-strategie').addEventListener('change', e => zetSturing({ strategie: e.target.value }));
+  $('sturing-opheffen').addEventListener('click', () => zetSturing({ override: null }));
+  document.querySelectorAll('[data-override]').forEach(b => b.addEventListener('click', () =>
+    zetSturing({ override: { actie: b.dataset.override, tot: new Date(Date.now() + Number($('sturing-duur').value) * 60000).toISOString() } })));
+
   // ---------- tabs en verversen ----------
-  const LADERS = { nu: laadNu, dag: laadDag, week: laadWeek, model: async () => { await laadModel(); await laadSchaduw().catch(() => {}); } };
+  const LADERS = { nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: laadWeek, model: async () => { await laadModel(); await laadSchaduw().catch(() => {}); } };
   let actief = 'nu';
   async function toon(tab) {
     actief = tab;
