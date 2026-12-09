@@ -44,6 +44,9 @@ Runs anywhere Docker runs; images are built for `amd64` and `arm64`.
    - **Command line**: `docker compose up -d`
 4. Open `http://<server-ip>:8095`.
 
+Health: `http://<server-ip>:8095/health` reports the version, how long ago Homey last sent data, and whether
+the price and weather sources are reachable (`status`: `ok` or `waarschuwing`).
+
 Update: `docker compose pull && docker compose up -d` (Container Manager: stop the project, then *Build*).
 Your data lives in `./data`; include that folder in your backups.
 
@@ -60,6 +63,7 @@ Your data lives in `./data`; include that folder in your backups.
 | `DASHBOARD_PORT` | `8080` | Port inside the container. |
 | `DASHBOARD_DB` | `/data/accu.db` | Database file. |
 | `DASHBOARD_LOG` | *(empty)* | Any value logs every HTTP request. |
+| `DASHBOARD_LOGNIVEAU` | `INFO` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
 
 The household profile (batteries, reserves, fuse) is stored in the database. On first start the reference household
 is filled in; a settings screen follows in phase 3.

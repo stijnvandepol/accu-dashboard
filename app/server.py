@@ -14,6 +14,7 @@ Tijden worden opgeslagen in UTC als 'JJJJ-MM-DDTUU:MM' (begin van het kwartier).
 
 import hmac
 import json
+import logging
 import math
 import os
 import sqlite3
@@ -23,8 +24,10 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from planner import __version__, shadow
+from planner import __version__, shadow, sources
 from planner.timeutil import get_tz
+
+log = logging.getLogger('laadplanner')
 
 # ---------------------------------------------------------------------
 # Instellingen
@@ -40,6 +43,7 @@ TZ = get_tz('Europe/Amsterdam')
 LAT = float(os.environ.get('DASHBOARD_LAT', '52.1'))
 LON = float(os.environ.get('DASHBOARD_LON', '5.2'))
 MAX_BODY = 4 * 1024 * 1024        # 4 MB
+ONTVANGST_OUD_MIN = 30            # langer niets van Homey gehoord: /health waarschuwt
 VOORSPELLING_DAGEN = 400          # zo lang blijven oude voorspellingen bewaard
 
 KWARTIER_VELDEN = ['prijs', 'net_w', 'pv_w', 'soc1', 'soc2', 'w1', 'w2',
@@ -325,7 +329,46 @@ def api_week():
 
 def api_schaduw():
     with db() as con:
-        return shadow.summary(con)
+        samenvatting = shadow.summary(con)
+        samenvatting['sources'], _ = kv_lees(con, sources.STATUS_KEY, {})
+    return samenvatting
+
+
+def minuten_geleden(iso):
+    """Hoeveel minuten geleden een ISO-tijd was, of None."""
+    if not iso:
+        return None
+    try:
+        t = datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return round((datetime.now(timezone.utc) - t).total_seconds() / 60, 1)
+
+
+def api_health():
+    """Draait de server, en komt er nog data binnen? HTTP 200 zolang de database werkt;
+    'status' zegt of er iets aandacht vraagt (Homey stil, bron onbereikbaar, schaduwplan mislukt)."""
+    with db() as con:
+        laatste, _ = kv_lees(con, 'laatste_ontvangst')
+        bronnen, _ = kv_lees(con, sources.STATUS_KEY, {})
+        schaduw = con.execute('SELECT quarter, error FROM shadow ORDER BY quarter DESC LIMIT 1').fetchone()
+    leeftijd = minuten_geleden(laatste)
+    meldingen = []
+    if leeftijd is None:
+        meldingen.append('nog niets ontvangen van Homey')
+    elif leeftijd > ONTVANGST_OUD_MIN:
+        meldingen.append(f'{leeftijd:g} minuten niets ontvangen van Homey')
+    if SCHADUW_AAN:
+        meldingen += [f'{naam} niet bereikbaar: {b.get("error")}' for naam, b in (bronnen or {}).items()
+                      if b.get('failures')]
+        if schaduw and schaduw['error']:
+            meldingen.append(f'laatste schaduwplan mislukt: {schaduw["error"]}')
+    return {'ok': True, 'versie': __version__, 'status': 'waarschuwing' if meldingen else 'ok',
+            'meldingen': meldingen, 'laatste_ontvangst': laatste, 'ontvangst_minuten_geleden': leeftijd,
+            'schaduw': {'aan': SCHADUW_AAN, 'laatste_kwartier': schaduw['quarter'] if schaduw else None},
+            'bronnen': bronnen}
 
 
 def api_model():
@@ -352,7 +395,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         if os.environ.get('DASHBOARD_LOG'):
-            super().log_message(fmt, *args)
+            log.info('%s %s', self.address_string(), fmt % args)
+
+    def fout(self, code, melding):
+        """Korte foutmelding naar buiten; de details staan in het log."""
+        return self.stuur(code, {'fout': melding})
 
     def stuur(self, code, data, mime='application/json; charset=utf-8'):
         body = data if isinstance(data, bytes) else json.dumps(data, separators=(',', ':')).encode()
@@ -379,9 +426,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/schaduw':
                 return self.stuur(200, api_schaduw())
             if u.path == '/health':
-                return self.stuur(200, {'ok': True, 'versie': __version__})
-        except Exception as e:  # noqa: BLE001
-            return self.stuur(500, {'fout': str(e)})
+                return self.stuur(200, api_health())
+        except Exception:  # noqa: BLE001
+            log.exception('fout bij GET %s', u.path)
+            return self.fout(500, 'interne fout, zie het log van de container')
         # statische bestanden
         naam = 'index.html' if u.path in ('/', '') else u.path.lstrip('/')
         pad = os.path.realpath(os.path.join(STATIC, naam))
@@ -396,23 +444,37 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.headers.get('Authorization', '')
         if not TOKEN or not hmac.compare_digest(auth.encode(), ('Bearer ' + TOKEN).encode()):
             return self.stuur(401, {'fout': 'token klopt niet'})
-        lengte = int(self.headers.get('Content-Length') or 0)
-        if lengte <= 0 or lengte > MAX_BODY:
-            return self.stuur(413, {'fout': 'te groot of leeg'})
+        try:
+            lengte = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            return self.fout(400, 'Content-Length is geen getal')
+        if lengte <= 0:
+            return self.fout(400, 'leeg verzoek')
+        if lengte > MAX_BODY:
+            return self.fout(413, 'te groot')
         try:
             p = json.loads(self.rfile.read(lengte))
-            if not isinstance(p, dict):
-                raise ValueError('geen object')
+        except (ValueError, UnicodeDecodeError):    # JSONDecodeError is een ValueError
+            return self.fout(400, 'geen geldige JSON')
+        if not isinstance(p, dict):
+            return self.fout(400, 'geen JSON-object')
+        try:
             antwoord = verwerk(p)
-            schaduw_plannen(p)
-            return self.stuur(200, antwoord)
-        except Exception as e:  # noqa: BLE001
-            return self.stuur(400, {'fout': str(e)})
+        except (ValueError, TypeError, KeyError, AttributeError) as e:     # pakket klopt niet
+            log.warning('ongeldig pakket van %s: %r', self.address_string(), e)
+            return self.fout(400, f'pakket klopt niet: {type(e).__name__}')
+        except Exception:  # noqa: BLE001
+            log.exception('pakket verwerken mislukt')
+            return self.fout(500, 'interne fout, zie het log van de container')
+        schaduw_plannen(p)
+        return self.stuur(200, antwoord)
 
 
 if __name__ == '__main__':
+    logging.basicConfig(level=os.environ.get('DASHBOARD_LOGNIVEAU', 'INFO').upper(),
+                        format='%(asctime)s %(levelname)-7s %(name)s: %(message)s')
     if not TOKEN:
-        print('LET OP: DASHBOARD_TOKEN is leeg, Homey kan dan niets aanleveren.')
+        log.warning('DASHBOARD_TOKEN is leeg, Homey kan dan niets aanleveren')
     init_db()
-    print(f'Laadplanner {__version__} luistert op poort {POORT}, database {DB_PAD}')
+    log.info('Laadplanner %s luistert op poort %s, database %s', __version__, POORT, DB_PAD)
     ThreadingHTTPServer(('0.0.0.0', POORT), Handler).serve_forever()
