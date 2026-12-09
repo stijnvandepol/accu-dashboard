@@ -333,13 +333,13 @@ def step(
         result = make_plan(plan_input)
     except PlanError as e:
         raise NoPlan(str(e)) from e
-    if measured_now:
-        _keep_score(connect, kv_read, kv_write, now, quarter, cfg, measurement, result, plan_input)
     if override:
         reason = f'handmatig tot {override["tot"][11:16]} UTC ({override["bron"]})'
         result = replace(result, commands=[replace(c, reason=c.reason or reason) for c in result.commands])
     elif strategy == STRATEGY_ZERO:
         result = _zero_on_the_meter(result)
+    if measured_now:  # after strategy and override: the score counts what was really commanded
+        _keep_score(connect, kv_read, kv_write, now, quarter, cfg, measurement, result, plan_input)
     link = str(request.get('koppeling') or 'onbekende koppeling')[:40]
     answer = _response(now, cfg, strategy, result) | {'override': override}
     return answer, _storage_packet(now, quarter, request, cfg, result, link)

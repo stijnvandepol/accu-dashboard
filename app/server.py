@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from planner import __version__, control, settings, shadow, sources, week
+from planner import score as score_log
 from planner.timeutil import get_tz
 
 log = logging.getLogger('laadplanner')
@@ -218,6 +219,11 @@ def verwerk(p):
         # 4. Overige gegevens als geheel bewaren
         if p.get('score') is not None:   # het oude Homey-script houdt zelf het scorelog en de weekcontrole bij
             kv_zet(con, 'homey_score_t', int(nu.timestamp() * 1000))
+            # per dag samenvoegen (Homey wint): dagen die de container zelf bijhield blijven staan bij terugdraaien
+            eigen = kv_lees(con, 'score')[0]
+            if isinstance(eigen, dict) and isinstance(p['score'], dict):
+                samen = {**eigen, **p['score']}
+                p = {**p, 'score': {dag: samen[dag] for dag in sorted(samen)[-score_log.KEEP_DAYS:]}}
         for k in ('status', 'score', 'week', 'week_log', 'config', 'profiel', 'model'):
             if p.get(k) is not None:
                 kv_zet(con, k, p[k])
@@ -322,7 +328,8 @@ def weekcontrole(nu_ms=None, handmatig=False):
             CLAUDE_API_KEY, CLAUDE_MODEL)
         with db() as con:
             wie = 'Claude' if verslag['bron'].startswith('Claude') else 'weekcontrole'
-            settings.write_config(con, kv_lees, kv_zet, instellingen, wie, verslag['waarom'], nu_ms)
+            geldend = {naam: getattr(cfg, t.attr) for naam, t in week.LIMITS.items()}
+            settings.write_config(con, kv_lees, kv_zet, instellingen, wie, verslag['waarom'], nu_ms, geldend)
             kv_zet(con, 'week', verslag)
             logboek = kv_lees(con, 'week_log')[0]
             logboek = logboek if isinstance(logboek, list) else []
