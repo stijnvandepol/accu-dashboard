@@ -162,6 +162,10 @@ const tests = {
     assert.strictEqual(r.store.laadplan_override, null);
     assert.strictEqual(r.request.body.override, undefined);
   },
+  async 'override from Homey lasts a day at most'() {
+    const r = await runLink({ devices: devices(), fetch: ok({ opdrachten: null }), nowMs: NOW, args: ['override AUTO 99999'] });
+    assert.strictEqual(r.store.laadplan_override.tot, '2026-12-10T09:31:12.000Z');
+  },
   async 'override: nonsense is refused without contacting anything'() {
     for (const text of ['override ONTLADEN 60', 'override LADEN', 'override LADEN -5', 'override']) {
       const r = await runLink({ devices: devices(), fetch: ok({ opdrachten: null }), nowMs: NOW, args: [text] });

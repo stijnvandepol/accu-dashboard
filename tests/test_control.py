@@ -262,7 +262,9 @@ class ManualControl(ServerCase):
         self.prepare(self.fixture)
         self.now = fa.parse_iso(self.fixture['invoer']['nu'])
         with server.db() as con:
-            con.execute("DELETE FROM kv WHERE k IN ('override', 'control_pending', 'last_measurement')")
+            con.execute(
+                "DELETE FROM kv WHERE k IN ('override', 'control_pending', 'last_measurement', 'homey_override')"
+            )
 
     def until(self, minutes: int) -> str:
         return format_minute(self.now + minutes * 60_000) + ':00Z'
@@ -337,6 +339,43 @@ class ManualControl(ServerCase):
         self.assertEqual(self.status(override={'actie': 'LADEN', 'tot': self.until(60)}), {'opdrachten': None})
         answer = self.status()  # no longer sent: withdrawn in Homey
         self.assertEqual(({o['actie'] for o in answer['opdrachten']}, answer['override']), ({'VASTHOUDEN'}, None))
+
+    def test_dashboard_ends_a_homey_override_for_good(self):
+        """Homey repeats its override every minute; ending it in the dashboard must stick."""
+        from_homey = {'actie': 'LADEN', 'tot': self.until(60), 'bron': 'homey'}
+        self.step()
+        self.assertEqual({o['actie'] for o in self.status(override=from_homey)['opdrachten']}, {'LADEN'})
+        self.assertIsNone(self.dashboard({'override': None})[1]['override'])
+        self.assertEqual({o['actie'] for o in self.status(override=from_homey)['opdrachten']}, {'VASTHOUDEN'})
+        self.assertEqual(self.status(override=from_homey), {'opdrachten': None})
+        self.assertIsNone(self.step()['override'])
+        changed = from_homey | {'actie': 'AUTO'}  # a new override from Homey does count again
+        self.assertEqual({o['actie'] for o in self.status(override=changed)['opdrachten']}, {'AUTO'})
+
+    def test_status_does_not_keep_an_old_measurement_alive(self):
+        self.step()
+        with server.db() as con:
+            rows = con.execute('SELECT COUNT(*) FROM kwartier').fetchone()[0]
+        self.now += 12 * 60_000
+        self.dashboard({'override': {'actie': 'LADEN', 'tot': self.until(60)}})
+        self.assertIsNotNone(self.status()['opdrachten'])
+        with server.db() as con:
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM kwartier').fetchone()[0], rows)  # no new reading
+        self.now += 12 * 60_000  # 24 minutes after the measurement
+        self.dashboard({'override': None})
+        self.assertEqual(self.status(), {'opdrachten': None})
+
+    def test_status_with_a_malformed_override(self):
+        status, answer = self.call('/api/v1/status', {'v': 1, 't': 'x', 'override': 'LADEN'})
+        self.assertEqual((status, 'object' in answer['fout']), (400, True))
+        self.assertEqual(self.status(override={'actie': 'BOEM', 'tot': self.until(5)}), {'opdrachten': None})
+
+    def test_dashboard_tells_whether_the_container_is_in_control(self):
+        with server.db() as con:
+            con.execute("DELETE FROM kv WHERE k = 'laatste_stap'")
+            self.assertFalse(server.sturing_staat(con)['stuurt'])
+            server.kv_zet(con, 'laatste_stap', server.datetime.now(server.timezone.utc).isoformat())
+            self.assertTrue(server.sturing_staat(con)['stuurt'])
 
     def test_strategy_from_the_dashboard(self):
         self.fixture = fa.load('winter_avondpiek_middag')
