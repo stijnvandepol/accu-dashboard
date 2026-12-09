@@ -520,7 +520,7 @@
     zetSturing({ override: { actie: b.dataset.override, tot: new Date(Date.now() + Number($('sturing-duur').value) * 60000).toISOString() } })));
 
   // ---------- tabs en verversen ----------
-  const LADERS = { nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: async () => { await laadWeek(); toonLeren(await haal('/api/model')); }, instellingen: laadInstellingen,
+  const LADERS = { start: () => window.Start.laad(), nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: async () => { await laadWeek(); toonLeren(await haal('/api/model')); }, instellingen: laadInstellingen,
     status: async () => { await laadControles(); toonModel(await haal('/api/model')); await laadSchaduw().catch(() => {}); } };
   let actief = 'nu';
   async function toon(tab) {

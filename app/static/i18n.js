@@ -40,6 +40,7 @@
     } catch (e) { /* without a catalogue the keys are shown */ }
     toepassen();
     await laad('grafiek.js');
+    await laad('start.js');
     await laad('app.js');
   })();
 })();
