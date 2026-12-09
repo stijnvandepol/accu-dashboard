@@ -261,7 +261,7 @@ def build_slots(inp: PlanInput, quarter_start: int) -> tuple[list[_Slot], int]:
     if inp.price_forecast and inp.prices:
         last = inp.prices[-1]
         surcharge = last.markup + last.energy_tax
-        market = dict(inp.price_forecast)
+        market = _trusted_forecast(dict(inp.price_forecast), cfg.forecast_trust)
         end = quarter_start + cfg.horizon_hours * HOUR_MS
         t = slots[-1].start_ms + QUARTER_MS
         while t < end and market.get(t) is not None:
@@ -269,6 +269,14 @@ def build_slots(inp: PlanInput, quarter_start: int) -> tuple[list[_Slot], int]:
             slots.append(_Slot(t, buy, sell_price(t, buy, market[t]), predicted=True))
             t += QUARTER_MS
     return slots, known
+
+
+def _trusted_forecast(market: dict[int, float], trust: float) -> dict[int, float]:
+    """Pulls predicted market prices towards their mean: trust 1 keeps them, 0.5 halves every deviation."""
+    if trust >= 1 or not market:
+        return market
+    mean = sum(market.values()) / len(market)
+    return {t: mean + trust * (price - mean) for t, price in market.items()}
 
 
 # ---------------------------------------------------------------------------

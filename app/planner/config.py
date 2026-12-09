@@ -39,6 +39,8 @@ TUNABLES = (
     Tunable('SLIJTAGE', 'wear_cost', 0.02, 0, 0.06),
     Tunable('VERBRUIK_FACTOR', 'consumption_factor', 1, 0.6, 1.6),
     Tunable('PV_SCHAAL', 'pv_scale', 1, 0.5, 1.5),
+    # Not in the reference script; the defaults keep its behaviour.
+    Tunable('VOORSPELLING_VERTROUWEN', 'forecast_trust', 1, 0.5, 1),
 )
 DAY_FACTOR_LIMITS = (0.6, 1.6)
 
@@ -78,6 +80,9 @@ class PlannerConfig:
     wear_cost: float = 0.02
     consumption_factor: float = 1
     pv_scale: float = 1
+    # 1 = use predicted prices as they are; lower pulls them towards their mean, so the plan bets less on
+    # predicted peaks and dips (prices after the published day-ahead prices are uncertain)
+    forecast_trust: float = 1
     day_factors: dict[str, float] = field(default_factory=dict)
 
     @property
@@ -93,14 +98,14 @@ class PlannerConfig:
         return min(DAY_FACTOR_LIMITS[1], max(DAY_FACTOR_LIMITS[0], value)) if value else 1
 
     def with_overrides(self, overrides: dict[str, Any] | None) -> PlannerConfig:
-        """Applies adjusted settings within their limits; unknown or invalid values keep the default."""
+        """Applies adjusted settings within their limits; missing or invalid values keep the current value."""
         overrides = overrides or {}
         values: dict[str, Any] = {}
         for t in TUNABLES:
             value = _number(overrides.get(t.key))
-            values[t.attr] = t.default if value is None else min(t.high, max(t.low, value))
+            values[t.attr] = getattr(self, t.attr) if value is None else min(t.high, max(t.low, value))
         day_factors = overrides.get('dagFactor')
-        values['day_factors'] = dict(day_factors) if isinstance(day_factors, dict) else {}
+        values['day_factors'] = dict(day_factors) if isinstance(day_factors, dict) else dict(self.day_factors)
         return replace(self, **values)
 
 
