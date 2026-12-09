@@ -88,10 +88,13 @@ decide the same as Homey in (nearly) every quarter. Then switch:
    Fill in the block *settings* at the top: `CONTAINER_URL` (`'http://<server-ip>:8095'`), `CONTAINER_TOKEN` (the
    token from `.env`), and the Homey device ids of your meter, solar inverters and batteries. Keep the logical
    names (`accu-1`, `accu-2`): the household profile in the container uses them.
-2. Run it once by hand while the old flow is still on, with `CONTAINER_URL` filled in. The output line should say
-   `| container |` and list an action per battery. `http://<server-ip>:8095/health` shows `sturing.laatste_plan`.
-3. **Turn the old flow off first, then the new one on.** In the flow that starts *Laadplanner* every quarter,
-   replace the script by *Accu-Uitvoerder*. Never run both: two controllers will fight over the batteries.
+2. **Trial.** Leave `LIVE = false` and run the script by hand; the old flow can stay on. It measures, asks the
+   container and applies the safety rules, but commands nothing and changes no variables. The output line should say
+   `PROEF, niets aangestuurd | container |` and list an action per battery. `http://<server-ip>:8095/health` shows
+   `sturing.laatste_plan`. A trial run does store its measurement and plan in the dashboard.
+3. **Switch.** Set `LIVE = true`. In the flow that starts *Laadplanner* every quarter, replace that script by
+   *Accu-Uitvoerder*: the old one off first, then the new one on. Never let both control: two controllers will
+   fight over the batteries.
 
 What stays the same: the plan, the safety rules (fuse per phase, reserve, cold) which Homey checks itself, the
 `laadplan` variable the Klimaat-Regelaar reads, and the dashboard. If the container is unreachable, the link uses the

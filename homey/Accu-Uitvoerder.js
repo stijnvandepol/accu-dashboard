@@ -8,6 +8,7 @@
 //   2. Ask     : POST /api/v1/stap; the answer holds a command per battery and the plan.
 //   3. Check   : the safety rules here always win (fuse, reserve, cold), whatever the container says.
 //   4. Execute : through the driver of each battery.
+//   Trial      : with LIVE = false it does 1 to 3 and reports what it would do, without touching anything.
 //   5. Fallback: container unreachable or an invalid answer -> the plan received last (at most 2 hours old),
 //                after that AUTO (zero on the meter) and a notification.
 //
@@ -22,6 +23,7 @@
 // ---------- settings: fill in for your home ----------
 const CONTAINER_URL = '';            // e.g. 'http://192.168.1.20:8095'; empty = always fall back (AUTO)
 const CONTAINER_TOKEN = '';          // same as DASHBOARD_TOKEN in the .env of the container
+const LIVE = false;                  // false = trial: ask and check, but command nothing and change no variables
 
 // Logical names (as in the household profile of the container) -> Homey devices.
 const METER = { id: 'homey-id-p1' };
@@ -37,6 +39,7 @@ const BATTERIES = [
 // safety (always applies, also when the container says otherwise)
 const PHASE_MAX_A = 25 * 0.9;        // main fuse 3x25 A with 10% margin
 const MIN_CHARGE_W = 300;
+const HARDWARE_MIN_PCT = 12;        // the battery guards this itself; a higher minimum is a reserve kept here
 const COLD_STOP_C = 1;               // battery temperature below which it does not charge from the grid
 const SILENT_ALARM_S = 900;
 const COMMAND_SECONDS = 960;         // a passive command lasts 16 minutes
@@ -77,6 +80,7 @@ async function card(id, name, args) {
 }
 // Record an error or warning and post it on the Homey timeline (the same text at most once per 6 hours).
 const report = text => {
+  if (!LIVE) { console.log('Melding (proef, niet geplaatst): ' + text); return; }
   global.set('laadplan_fout', new Date().toISOString() + ' ' + text);
   let reported = global.get('laadplan_melding');
   if (!reported || typeof reported !== 'object') reported = {};
@@ -92,7 +96,7 @@ const report = text => {
 const meterCaps = await caps(METER.id);
 const solarCaps = await Promise.all(SOLAR.map(s => caps(s.id)));
 let previous = global.get('laadplan_actie');
-if (!previous || typeof previous !== 'object') previous = {};
+previous = previous && typeof previous === 'object' ? { ...previous } : {};
 for (const b of BATTERIES) {
   b.api = DRIVERS[b.driver];
   b.now = b.api.read(await caps(b.id));
@@ -121,7 +125,7 @@ if (CONTAINER_URL) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     answer = await res.json();
     if (!validAnswer(answer)) throw new Error('onverwacht antwoord');
-    global.set('uitvoerder_cache', { t: now.getTime(), antwoord: answer });
+    if (LIVE) global.set('uitvoerder_cache', { t: now.getTime(), antwoord: answer });
   } catch (e) {
     console.log('Container niet gebruikt: ' + e.message);
     answer = null;
@@ -146,6 +150,10 @@ if (!answer) {
 }
 
 // ---------- 3. check and 4. execute ----------
+// expected demand of the house this quarter (W, + = demand), as the plan has it; without a plan the meter
+const planRow = Array.isArray(answer.plan) ? answer.plan.find(x => x[0] === quarter) : null;
+const demandW = planRow && typeof planRow[5] === 'number' ? planRow[5] : (netW || 0);
+const run = LIVE ? (f => f()) : (async () => {});   // trial: no flow cards
 const maxCurrent = Math.max(...phases.map(x => Math.abs(x || 0)));
 const done = [];
 // every battery on its own: a failure of one does not stop the other
@@ -162,8 +170,8 @@ await Promise.all(BATTERIES.map(async b => {
 
     if (silent != null && silent > SILENT_ALARM_S) report(b.name + ' stuurt geen data meer, controleer wifi en de accu-app in Homey');
     else if (b.previous === 'LADEN' && soc != null && soc < 97 && ownPower < 200) report(b.name + ' laadt niet terwijl dat wel de opdracht was');
-    // reserve: do not discharge below the battery's own minimum
-    if (soc != null && soc <= b.min && (action === 'ONTLADEN' || (action === 'AUTO' && (netW || 0) > 0))) { action = 'VASTHOUDEN'; note = ' (reserve ' + b.min + '%)'; }
+    // reserve: a battery with a minimum above the hardware minimum is not discharged below it
+    if (b.min > HARDWARE_MIN_PCT && soc != null && soc <= b.min && (action === 'ONTLADEN' || (action === 'AUTO' && demandW > 0))) { action = 'VASTHOUDEN'; note = ' (reserve ' + b.min + '%)'; }
     if (action === 'LADEN') {
       // fuse: the highest phase current decides how much more may be drawn
       const room = Math.floor(((PHASE_MAX_A - maxCurrent) * 230 + Math.max(0, ownPower)) / 50) * 50;
@@ -173,10 +181,10 @@ await Promise.all(BATTERIES.map(async b => {
       else if (power < maxW) note = ' ' + power + ' W';
     }
 
-    if (action === 'LADEN') await b.api.power(b.id, power);
-    else if (action === 'ONTLADEN') await b.api.power(b.id, -Math.max(MIN_CHARGE_W, power));
-    else if (action === 'VASTHOUDEN') await b.api.power(b.id, 0);
-    else if (b.previous !== 'AUTO' || now.getMinutes() < 15) await b.api.auto(b.id);   // repeat AUTO every hour
+    if (action === 'LADEN') await run(() => b.api.power(b.id, power));
+    else if (action === 'ONTLADEN') await run(() => b.api.power(b.id, -Math.max(MIN_CHARGE_W, power)));
+    else if (action === 'VASTHOUDEN') await run(() => b.api.power(b.id, 0));
+    else if (b.previous !== 'AUTO' || now.getMinutes() < 15) await run(() => b.api.auto(b.id));   // repeat AUTO every hour
 
     previous[b.name] = action;
     delete previous[b.id];
@@ -186,13 +194,13 @@ await Promise.all(BATTERIES.map(async b => {
     report(b.name + ' aansturen mislukt: ' + e.message);
   }
 }));
-global.set('laadplan_actie', previous);
+if (LIVE) global.set('laadplan_actie', previous);
 
 // keep the plan in the old shape, so the Klimaat-Regelaar can still read it
-if (Array.isArray(answer.plan)) {
+if (LIVE && Array.isArray(answer.plan)) {
   global.set('laadplan', { gemaakt: answer.gemaakt || now.toISOString(), live: true, actie: (answer.plan.find(x => x[0] === quarter) || [])[1] || null, regels: answer.plan, bron: source });
 }
 
-const summary = 'Uitvoerder ' + quarter + ' UTC | ' + source + ' | ' + done.join(', ');
+const summary = 'Uitvoerder ' + quarter + ' UTC | ' + (LIVE ? 'LIVE' : 'PROEF, niets aangestuurd') + ' | ' + source + ' | ' + done.join(', ');
 console.log(summary);
 return summary;
