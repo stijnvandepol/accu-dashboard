@@ -88,8 +88,9 @@ def _fetch[T](name: str, now_ms: int, cache: Cache, request: Callable[[], T]) ->
     return result
 
 
-def frank_prices(now_ms: int, cfg: PlannerConfig, cache: Cache) -> list[QuarterPrice]:
-    """Quarter prices for today and, after 13:00 local time, tomorrow. A complete day is cached for good."""
+def frank_prices(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool = True) -> list[QuarterPrice]:
+    """Quarter prices for today and, after 13:00 local time, tomorrow. A complete day is cached for good.
+    With fetch=False only the cache is read (for callers that must answer quickly)."""
     tz = get_tz(cfg.timezone)
     today, tomorrow = local_day(now_ms, tz), local_day(now_ms + DAY_MS, tz)
     days: dict[str, list] = cache.get('source_prices') or {}
@@ -99,16 +100,19 @@ def frank_prices(now_ms: int, cfg: PlannerConfig, cache: Cache) -> list[QuarterP
         if not isinstance(prices, list) or len(prices) < FULL_DAY_QUARTERS:
             if day == tomorrow and local_hour(now_ms, tz) < TOMORROW_AFTER_HOUR:
                 continue
-            try:
-                answer = _fetch('frank', now_ms, cache, partial(_post_json, FRANK_URL, {'query': FRANK_QUERY % day}))
-            except SourceUnavailable:
-                answer = {}  # use what is cached
-            fetched = (((answer.get('data') or {}).get('marketPrices') or {}).get('electricityPrices')) or []
-            if fetched:
-                prices = days[day] = fetched
+            if fetch:
+                try:
+                    request = partial(_post_json, FRANK_URL, {'query': FRANK_QUERY % day})
+                    answer = _fetch('frank', now_ms, cache, request)
+                except SourceUnavailable:
+                    answer = {}  # use what is cached
+                fetched = (((answer.get('data') or {}).get('marketPrices') or {}).get('electricityPrices')) or []
+                if fetched:
+                    prices = days[day] = fetched
         if isinstance(prices, list):
             raw += prices
-    cache.set('source_prices', {day: p for day, p in days.items() if day >= today})
+    if fetch:
+        cache.set('source_prices', {day: p for day, p in days.items() if day >= today})
     return [
         QuarterPrice(
             parse_iso(x['from']), x['marketPrice'], x['marketPriceTax'], x['sourcingMarkupPrice'], x['energyTaxPrice']
@@ -117,10 +121,10 @@ def frank_prices(now_ms: int, cfg: PlannerConfig, cache: Cache) -> list[QuarterP
     ]
 
 
-def price_forecast(now_ms: int, cache: Cache) -> list[tuple[int, float]] | None:
+def price_forecast(now_ms: int, cache: Cache, fetch: bool = True) -> list[tuple[int, float]] | None:
     """Predicted market prices per quarter, refreshed every hour and used for at most 12 hours."""
     cached = cache.get('source_forecast')
-    if not cached or now_ms - cached['t'] > EPEX_REFRESH_MS:
+    if fetch and (not cached or now_ms - cached['t'] > EPEX_REFRESH_MS):
         try:
             answer = _fetch('epexpredictor', now_ms, cache, lambda: _get_json(EPEX_URL))
         except SourceUnavailable:
@@ -133,12 +137,14 @@ def price_forecast(now_ms: int, cache: Cache) -> list[tuple[int, float]] | None:
     return None
 
 
-def irradiance(now_ms: int, cfg: PlannerConfig, cache: Cache) -> dict[int, float]:
+def irradiance(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool = True) -> dict[int, float]:
     """Irradiance on the roof plane per hour (W/m2), keyed by the start of the hour.
     Open-Meteo gives the average over the preceding hour, hence the shift of one hour."""
     cached = cache.get('source_irradiance')
-    if cached and now_ms - cached['t'] < IRRADIANCE_REFRESH_MS:
+    if cached and (not fetch or now_ms - cached['t'] < IRRADIANCE_REFRESH_MS):
         return {int(k): v for k, v in cached['d'].items()}
+    if not fetch:
+        return {}
     query = urllib.parse.urlencode(
         {
             'latitude': cfg.latitude,
@@ -165,3 +171,10 @@ def irradiance(now_ms: int, cfg: PlannerConfig, cache: Cache) -> dict[int, float
         return {int(k): v for k, v in cached['d'].items()} if cached else {}
     cache.set('source_irradiance', {'t': now_ms, 'd': by_hour})
     return by_hour
+
+
+def refresh(now_ms: int, cfg: PlannerConfig, cache: Cache) -> None:
+    """Brings all caches up to date; can take seconds per source."""
+    frank_prices(now_ms, cfg, cache)
+    price_forecast(now_ms, cache)
+    irradiance(now_ms, cfg, cache)

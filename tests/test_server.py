@@ -1,5 +1,6 @@
 """HTTP behaviour of the server: input checks on /api/ingest, short error messages and /health."""
 
+import base64
 import http.client
 import json
 import os
@@ -76,6 +77,34 @@ class Http(unittest.TestCase):
             status, answer = self.request('GET', '/api/week')
         self.assertEqual(status, 500)
         self.assertNotIn('geheim', answer['fout'])
+
+    def test_password_protects_the_dashboard(self):
+        def basic(password):
+            return {'Authorization': 'Basic ' + base64.b64encode(f'ik:{password}'.encode()).decode()}
+
+        def get(path, headers=None):
+            con = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=5)
+            try:
+                con.request('GET', path, headers=headers or {})
+                answer = con.getresponse()
+                answer.read()
+                return answer.status, answer.getheader('WWW-Authenticate')
+            finally:
+                con.close()
+
+        with unittest.mock.patch.object(server, 'WACHTWOORD', 'geheim é'):
+            for path in ('/', '/api/nu', '/app.js'):
+                status, challenge = get(path)
+                self.assertEqual(status, 401, path)
+                self.assertIn('Basic', challenge)
+            self.assertEqual(get('/api/nu', basic('fout'))[0], 401)
+            self.assertEqual(get('/api/nu', {'Authorization': 'Basic @@geen-base64'})[0], 401)
+            self.assertEqual(get('/api/nu', {'Authorization': f'Bearer {server.TOKEN}'})[0], 401)
+            self.assertEqual(get('/api/nu', basic('geheim é'))[0], 200)
+            self.assertEqual(get('/', basic('geheim é'))[0], 200)
+            self.assertEqual(get('/health')[0], 200)  # stays open for the Docker health check
+            self.assertEqual(self.post(b'[1]')[0], 400)  # Homey keeps using its token, not the password
+        self.assertEqual(get('/api/nu')[0], 200)  # no password set: open as before
 
     def test_health_warns_when_homey_is_silent(self):
         status, health = self.request('GET', '/health')

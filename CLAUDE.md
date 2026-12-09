@@ -5,7 +5,7 @@ Bedoeld om open source te worden. De lopende opdracht staat in `docs/OPDRACHT.md
 beslissingen (paragraaf 9) voor voordat je begint.
 
 - `app/` de server (Python, standaardbibliotheek, SQLite) en het dashboard (`app/static/`)
-- `homey/Accu-Uitvoerder.js` eerste versie van de Homey-koppeling (wordt de universele koppeling)
+- `homey/Accu-Uitvoerder.js` de Homey-koppeling (protocol v1): meet, vraagt de container, controleert en voert uit
 - `homey/referentie/` de scripts die nu in Homey draaien, als bron voor de overzetting
 - `tests/fixtures/js_planner/` invoer en uitkomst van de JavaScript-planner; de Python-planner moet daarmee overeenkomen
 
