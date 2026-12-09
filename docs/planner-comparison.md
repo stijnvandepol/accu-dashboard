@@ -48,6 +48,7 @@ All are off by default, so the planner keeps deciding like the Homey script. Set
 | `TERUGLEVERKOSTEN` | 0–0.30 €/kWh | 0 | What the supplier charges per exported kWh after net metering ends; lowers the value of export, so storing solar is worth more. |
 | `VOORZICHTIG` | 0–0.5 | 0 | Weight of a pessimistic scenario (30% less sun, 10% more consumption) in the forecast. The running quarter is measured and stays as it is. |
 | `LADEN_AFBOUWEN_VANAF` | 80–100 % | 100 | Above this level the charge power drops linearly to a quarter at full, as batteries do. Makes charge times near full realistic. |
+| `solar_per_quarter` (profile field) | on/off | off | Spreads the hourly irradiance smoothly over the quarters, so sunrise and sunset are followed better. |
 
 Measured on `winter_avondpiek_middag`: `VOORZICHTIG` 0.5 changes 84 of the plan rows and `LADEN_AFBOUWEN_VANAF` 80
 changes 13; the current decision stays LADEN. `TERUGLEVERKOSTEN` changes nothing in the test cases: they are all
