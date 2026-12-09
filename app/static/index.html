@@ -19,6 +19,7 @@
       <button role="tab" data-tab="dag" aria-selected="false">Dag</button>
       <button role="tab" data-tab="week" aria-selected="false">Week</button>
       <button role="tab" data-tab="model" aria-selected="false">Model</button>
+      <button role="tab" data-tab="instellingen" aria-selected="false">Instellingen</button>
     </nav>
   </header>
 
@@ -145,6 +146,42 @@
         <div class="kaart-kop"><h2>Instellingen</h2><span class="kaart-sub">bijgesteld door de wekelijkse controle, binnen vaste grenzen</span></div>
         <p class="tekst" id="model-waarom"></p>
         <div class="tabel-wrap" id="t-config"></div>
+      </div>
+    </section>
+
+    <!-- INSTELLINGEN -->
+    <section id="tab-instellingen" class="tab" role="tabpanel" hidden>
+      <p class="tekst" id="inst-melding"></p>
+      <form id="inst-form">
+        <div class="kaart">
+          <div class="kaart-kop"><h2>Huis en accu's</h2><span class="kaart-sub">het huishoudprofiel waar de planner mee rekent</span></div>
+          <h3>Accu's</h3>
+          <div class="tabel-wrap"><table id="inst-accus"></table></div>
+          <p><button type="button" class="knop" id="inst-accu-erbij">Accu toevoegen</button></p>
+          <h3>Huis, panelen en contract</h3>
+          <div class="formulier" id="inst-profiel"></div>
+        </div>
+        <div class="kaart">
+          <div class="kaart-kop"><h2>Planner</h2><span class="kaart-sub">de eerste acht stelt de wekelijkse controle zelf bij; de rest alleen jij</span></div>
+          <div class="tabel-wrap"><table id="inst-planner"></table></div>
+        </div>
+        <p class="knoppen"><button type="submit" class="knop knop-hoofd" id="inst-opslaan">Opslaan</button> <span class="kaart-sub" id="inst-status"></span></p>
+      </form>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Back-up en voorbeelden</h2><span class="kaart-sub">zonder locatie, token, wachtwoord of sleutel</span></div>
+        <p class="knoppen">
+          <a class="knop" href="/api/instellingen/export" download="laadplanner-instellingen.json">Exporteren</a>
+          <label class="knop">Importeren<input type="file" id="inst-import" accept="application/json,.json" hidden></label>
+        </p>
+        <p class="knoppen">
+          <select id="inst-voorbeeld" aria-label="Voorbeeldprofiel"></select>
+          <button type="button" class="knop" id="inst-voorbeeld-laad">Voorbeeld laden</button>
+        </p>
+        <p class="tekst" id="inst-voorbeeld-tekst"></p>
+      </div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Logboek van wijzigingen</h2></div>
+        <div class="tabel-wrap" id="inst-logboek"></div>
       </div>
     </section>
   </main>
