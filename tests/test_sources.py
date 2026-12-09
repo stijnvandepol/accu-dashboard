@@ -144,7 +144,8 @@ class PriceSources(unittest.TestCase):
             prices = sources.prices(self.NOW, cfg, self.cache)
             self.assertIsNone(sources.forecast(self.NOW, cfg, self.cache))
         self.assertEqual({(p.buy, p.feed_in) for p in prices}, {(0.30, 0.06)})
-        self.assertGreaterEqual(prices[-1].start_ms, self.NOW + cfg.horizon_hours * HOUR_MS)
+        last = self.NOW // (15 * MINUTE) * (15 * MINUTE) + cfg.horizon_hours * HOUR_MS - 15 * MINUTE
+        self.assertEqual(prices[-1].start_ms, last)  # exactly the planning horizon, not further
         self.assertEqual(prices[1].start_ms - prices[0].start_ms, 15 * MINUTE)
 
     def test_fixed_tariff_in_the_plan(self):
@@ -156,7 +157,7 @@ class PriceSources(unittest.TestCase):
             )  # fmt: skip
             inp = PlanInput(self.NOW, cfg, sources.prices(self.NOW, cfg, self.cache), None, {}, [], [], [], None, [], 0)
             slots, known = build_slots(inp, self.NOW // (15 * MINUTE) * (15 * MINUTE))
-            self.assertGreaterEqual(known, cfg.horizon_hours * 4)
+            self.assertEqual((known, len(slots)), (cfg.horizon_hours * 4, cfg.horizon_hours * 4))
             self.assertEqual({(s.buy, round(s.sell, 6)) for s in slots}, {(0.30, round(sell, 6))})
 
     def test_frank_is_unchanged(self):

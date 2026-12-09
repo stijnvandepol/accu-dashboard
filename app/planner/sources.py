@@ -206,7 +206,9 @@ def price_records(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool = F
 
 
 def prices(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool = True) -> list[QuarterPrice]:
-    """Quarter prices from the price source of the household, oldest first."""
+    """Quarter prices from the price source of the household, oldest first. Never beyond the planning horizon:
+    a fixed tariff is known for ever, but the plan must stay as long as with any other source."""
+    end = now_ms // QUARTER_MS * QUARTER_MS + cfg.horizon_hours * HOUR_MS
     return [
         QuarterPrice(
             parse_iso(x['from']),
@@ -218,6 +220,7 @@ def prices(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool = True) ->
         )
         for _, quarters in sorted(price_records(now_ms, cfg, cache, fetch).items())
         for x in quarters
+        if parse_iso(x['from']) < end
     ]
 
 
