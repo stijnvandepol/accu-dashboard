@@ -4,10 +4,11 @@ Self-hosted charge planner and dashboard for home batteries, with [Homey](https:
 devices. It plans when your batteries charge from the grid, hold their charge or feed the house, based on dynamic
 (quarter-hour) electricity prices, a solar forecast and what it learns about your home.
 
-> **Status: phase 1.** The planner runs inside Homey as a script (`homey/referentie/Laadplanner.js`) and sends its
-> data to this container, which shows it as a dashboard. The container now also makes its own plan in
-> **shadow mode** and shows how often it agrees with Homey. In phase 2 the container takes over planning and Homey
-> only measures and executes. See [`docs/OPDRACHT.md`](docs/OPDRACHT.md) for the full roadmap.
+> **Status: phase 2, first part.** There are two ways to run it. *Watching*: the planner runs inside Homey as a
+> script (`homey/referentie/Laadplanner.js`) and the container shows its data, while making its own plan in
+> **shadow mode** to prove it decides the same. *Controlling*: the container plans and the Homey link
+> (`homey/Accu-Uitvoerder.js`) only measures, checks the safety rules and executes. Switching is a choice you make
+> yourself, see [Let the container control](#let-the-container-control). Roadmap: [`docs/OPDRACHT.md`](docs/OPDRACHT.md).
 >
 > The dashboard is in Dutch for now, and the price source is Frank Energie (the Netherlands). Other suppliers and
 > batteries are planned; contributions are welcome.
@@ -77,6 +78,35 @@ is filled in; a settings screen follows in phase 3.
 
 If the dashboard is unreachable, Homey shows "dashboard niet bereikbaar" on its timeline. Battery control continues:
 in phase 1 the dashboard only watches.
+
+## Let the container control
+
+First run in watching mode for a few days and check the **Schaduwmodus** card under *Model*: the container should
+decide the same as Homey in (nearly) every quarter. Then switch:
+
+1. In HomeyScript, create the script **Accu-Uitvoerder** from [`homey/Accu-Uitvoerder.js`](homey/Accu-Uitvoerder.js).
+   Fill in the block *settings* at the top: `CONTAINER_URL` (`'http://<server-ip>:8095'`), `CONTAINER_TOKEN` (the
+   token from `.env`), and the Homey device ids of your meter, solar inverters and batteries. Keep the logical
+   names (`accu-1`, `accu-2`): the household profile in the container uses them.
+2. Run it once by hand while the old flow is still on, with `CONTAINER_URL` filled in. The output line should say
+   `| container |` and list an action per battery. `http://<server-ip>:8095/health` shows `sturing.laatste_plan`.
+3. **Turn the old flow off first, then the new one on.** In the flow that starts *Laadplanner* every quarter,
+   replace the script by *Accu-Uitvoerder*. Never run both: two controllers will fight over the batteries.
+
+What stays the same: the plan, the safety rules (fuse per phase, reserve, cold) which Homey checks itself, the
+`laadplan` variable the Klimaat-Regelaar reads, and the dashboard. If the container is unreachable, the link uses the
+plan it received last (at most two hours old), then puts the batteries on AUTO and posts a notification.
+
+What stops for now: the daily score log and the weekly review live in the old script, so the **Week** tab and the
+automatic tuning of settings stand still until they move to the container (phase 3). The settings last tuned are
+kept. Leave the script *Accu-Logboek* running: the link sends its log once an hour, so the container can fill gaps
+after an outage.
+
+**Roll back:** put *Laadplanner* back in the flow instead of *Accu-Uitvoerder*. Nothing else changes; the container
+goes back to watching.
+
+Not built yet: the per-minute status call, manual overrides from the dashboard or Homey, and choosing a strategy in
+the dashboard (the strategy *nul op de meter* exists, but can only be set in the database).
 
 ## Dashboard
 
