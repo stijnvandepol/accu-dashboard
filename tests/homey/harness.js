@@ -5,10 +5,11 @@ const path = require('path');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '../../homey/Accu-Uitvoerder.js'), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
-// devices: { id: { capability: value } }; returns { summary, cards, store, request }
-async function runLink({ url = 'http://container', devices, store = {}, fetch, nowMs = Date.now() }) {
+// devices: { id: { capability: value } }; failing: device ids whose flow cards throw; returns { summary, cards, store, request }
+async function runLink({ url = 'http://container', devices, store = {}, fetch, nowMs = Date.now(), live = true, failing = [] }) {
   const code = SCRIPT.replace("const CONTAINER_URL = '';", `const CONTAINER_URL = '${url}';`)
-    .replace("const CONTAINER_TOKEN = '';", "const CONTAINER_TOKEN = 'test';");
+    .replace("const CONTAINER_TOKEN = '';", "const CONTAINER_TOKEN = 'test';")
+    .replace('const LIVE = false;', `const LIVE = ${live};`);
   class FakeDate extends Date {
     constructor(...args) { if (args.length) super(...args); else super(nowMs); }
     static now() { return nowMs; }
@@ -17,7 +18,7 @@ async function runLink({ url = 'http://container', devices, store = {}, fetch, n
   const asCaps = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, { value: v }]));
   const Homey = {
     devices: { getDevice: async ({ id }) => ({ capabilitiesObj: asCaps(devices[id]) }) },
-    flow: { runFlowCardAction: async a => { cards.push({ id: a.id.replace('homey:device:', ''), args: a.args }); } },
+    flow: { runFlowCardAction: async a => { if (failing.some(id => a.id.includes(id))) throw new Error('apparaat reageert niet'); cards.push({ id: a.id.replace('homey:device:', ''), args: a.args }); } },
   };
   const global = { get: k => store[k], set: (k, v) => { store[k] = v; } };
   let request = null;

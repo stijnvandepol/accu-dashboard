@@ -99,8 +99,31 @@ const tests = {
     assert.strictEqual(r.request, null);
   },
   async 'one battery failing does not stop the other'() {
-    const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW });
-    assert.ok(r.summary.includes('accu-1 LADEN') && r.summary.includes('accu-2 AUTO'));
+    const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW, failing: [V1] });
+    assert.deepStrictEqual(cardsOf(r), ['venus2 auto_mode']);
+    assert.ok(r.summary.includes('accu-1 MISLUKT') && r.summary.includes('accu-2 AUTO'));
+    assert.ok(notices(r).some(t => t.includes('accu-1 aansturen mislukt')));
+  },
+  async 'trial run: asks and checks, but commands and changes nothing'() {
+    const r = await runLink({ devices: devices({ temp: 0.5 }), fetch: ok(normal), nowMs: NOW, live: false, store: { laadplan_actie: { [V1]: 'AUTO' } } });
+    assert.deepStrictEqual(r.cards, []);
+    assert.deepStrictEqual(r.store, { laadplan_actie: { [V1]: 'AUTO' } });
+    assert.ok(r.summary.includes('PROEF') && r.summary.includes('accu-1 VASTHOUDEN (te koud'));
+    assert.strictEqual(r.request.url, 'http://container/api/v1/stap');
+  },
+  async 'the script in the repo is a trial without a container'() {
+    const source = require('fs').readFileSync(require('path').join(__dirname, '../../homey/Accu-Uitvoerder.js'), 'utf8');
+    assert.ok(source.includes('const LIVE = false;') && source.includes("const CONTAINER_URL = '';"));
+  },
+  async 'a battery at the hardware minimum stays on AUTO, like the old script'() {
+    const r = await runLink({ devices: devices({ soc: [50, 12] }), fetch: ok(answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')])), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 auto_mode']);
+  },
+  async 'reserve follows the expected demand of the plan, not the meter of this second'() {
+    const surplus = answer([command('accu-1', 'AUTO'), command('accu-2', 'AUTO')]);
+    surplus.plan[0][5] = -300;   // the plan expects a surplus this quarter
+    const r = await runLink({ devices: devices({ soc: [30, 50], net: 800 }), fetch: ok(surplus), nowMs: NOW });
+    assert.deepStrictEqual(cardsOf(r), ['venus1 auto_mode', 'venus2 auto_mode']);
   },
   async 'warns when a battery did not charge as commanded'() {
     const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });

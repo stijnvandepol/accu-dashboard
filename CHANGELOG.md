@@ -13,15 +13,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
   prices and weather (about 0.1 s; at most 2 s extra while a source is refreshed), and returns an error code when no
   plan is possible so the link falls back.
 - `homey/Accu-Uitvoerder.js` is now the Homey link for protocol v1: settings block with logical names, a driver per
-  kind of battery, safety rules, fallback to the stored plan and then AUTO.
+  kind of battery, safety rules, fallback to the stored plan and then AUTO, and a trial mode (`LIVE = false`) that
+  commands nothing.
 - A step stores measurement, plan, status and model like `/api/ingest` did, so the dashboard and the learning keep
   working after the switch. `/health` reports the age of the last plan (`sturing`).
 - Strategy `nul_op_de_meter` (batteries only follow the meter); for now only settable in the database.
 - README: how to switch to the container and how to roll back.
-
-## [0.2.1] - 2026-12-09
-
-### Added
 - `/health` reports how long ago Homey last sent data, the state of the price and weather sources and the latest
   shadow plan; `status` is `waarschuwing` when something needs attention (HTTP stays 200 while the database works).
 - The shadow mode card shows when a price or weather source is unreachable.
@@ -31,7 +28,6 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Planner options, all off by default: `TERUGLEVERKOSTEN` (supplier's charge per exported kWh after net metering
   ends), `VOORZICHTIG` (weight of a pessimistic scenario with less sun and more consumption) and
   `LADEN_AFBOUWEN_VANAF` (charge power drops when nearly full). See `docs/planner-comparison.md`.
-
 - Profile field `solar_per_quarter` (off by default): the solar forecast per quarter instead of one value per hour.
 
 ### Changed
