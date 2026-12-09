@@ -1,6 +1,6 @@
 """
-Accu-dashboard
-==============
+Laadplanner
+===========
 
 Ontvangt elk kwartier de data van de Homey-Laadplanner en toont die als dashboard:
 het plan, voorspeld tegenover werkelijk, per dag en per week.
@@ -18,9 +18,13 @@ import math
 import os
 import sqlite3
 import threading
-from datetime import datetime, timedelta, timezone, tzinfo
-from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from planner import __version__, shadow
+from planner.timeutil import get_tz
 
 # ---------------------------------------------------------------------
 # Instellingen
@@ -31,41 +35,7 @@ POORT = int(os.environ.get('DASHBOARD_PORT', '8080'))
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 
 
-class _Amsterdam(tzinfo):
-    """Europe/Amsterdam zonder tijdzonedatabase: CET, en CEST van de laatste zondag van maart
-    tot de laatste zondag van oktober (wissel om 01:00 UTC). Alleen gebruikt als zoneinfo ontbreekt."""
-
-    @staticmethod
-    def _laatste_zondag(jaar, maand):
-        d = datetime(jaar, maand + 1, 1) - timedelta(days=1)
-        return d - timedelta(days=(d.weekday() + 1) % 7)
-
-    def _zomer_utc(self, utc):
-        begin = self._laatste_zondag(utc.year, 3).replace(hour=1)
-        eind = self._laatste_zondag(utc.year, 10).replace(hour=1)
-        return begin <= utc < eind
-
-    def utcoffset(self, dt):
-        # lokale tijd: eerst als winter terugrekenen naar UTC, dan bepalen of het zomertijd is
-        utc = dt.replace(tzinfo=None) - timedelta(hours=1)
-        return timedelta(hours=2 if self._zomer_utc(utc) else 1)
-
-    def dst(self, dt):
-        return self.utcoffset(dt) - timedelta(hours=1)
-
-    def tzname(self, dt):
-        return 'CEST' if self.dst(dt) else 'CET'
-
-    def fromutc(self, dt):
-        utc = dt.replace(tzinfo=None)
-        return (utc + timedelta(hours=2 if self._zomer_utc(utc) else 1)).replace(tzinfo=self)
-
-
-try:
-    from zoneinfo import ZoneInfo
-    TZ = ZoneInfo('Europe/Amsterdam')
-except Exception:  # noqa: BLE001  geen tijdzonedatabase in de image
-    TZ = _Amsterdam()
+TZ = get_tz('Europe/Amsterdam')
 # ligging, alleen voor de zonnestand (nachtwaarden van de omvormer wegfilteren); standaard midden-Nederland
 LAT = float(os.environ.get('DASHBOARD_LAT', '52.1'))
 LON = float(os.environ.get('DASHBOARD_LON', '5.2'))
@@ -81,10 +51,16 @@ KWARTIER_VELDEN = ['prijs', 'net_w', 'pv_w', 'soc1', 'soc2', 'w1', 'w2',
 _lock = threading.Lock()
 
 
+@contextmanager
 def db():
+    """Verbinding voor een blok: commit bij succes, rollback bij een fout, en daarna altijd dicht."""
     con = sqlite3.connect(DB_PAD, timeout=10)
     con.row_factory = sqlite3.Row
-    return con
+    try:
+        with con:
+            yield con
+    finally:
+        con.close()
 
 
 def init_db():
@@ -108,6 +84,7 @@ def init_db():
             );
             CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT, t TEXT);
         ''')
+        shadow.init(con)
 
 
 def kv_zet(con, k, v):
@@ -187,14 +164,15 @@ def verwerk(p):
         # 1. Historie (eens per uur meegestuurd): accu_log en lp_log uit Homey
         hist = p.get('historie') or {}
         for rij in hist.get('accu_log') or []:
-            # [tijd, prijs, netW, afname, teruglevering, v1 %, v1 W, v1 geladen, v1 ontladen, v2 %, v2 W, v2 geladen, v2 ontladen]
+            # [tijd, prijs, netW, afname, teruglevering,
+            #  v1 %, v1 W, v1 geladen, v1 ontladen, v2 %, v2 W, v2 geladen, v2 ontladen]
             if not isinstance(rij, list) or len(rij) < 13:
                 continue
             t = kw_tijd(rij[0])
             if t:
                 kwartier_upsert(con, t, dict(zip(
                     ['prijs', 'net_w', 'afn', 'ter', 'soc1', 'w1', 'in1', 'uit1', 'soc2', 'w2', 'in2', 'uit2'],
-                    [getal(x) for x in rij[1:13]])))
+                    [getal(x) for x in rij[1:13]], strict=True)))
         for rij in hist.get('lp_log') or []:
             # [tijd, net W, opwek W, accu %]; de omvormer geeft 's nachts soms onzin, dan telt 0
             if not isinstance(rij, list) or len(rij) < 3:
@@ -239,6 +217,19 @@ def verwerk(p):
 
 
 # ---------------------------------------------------------------------
+# Schaduwmodus: de container maakt zelf een plan en vergelijkt dat met dat van Homey
+# ---------------------------------------------------------------------
+SCHADUW_AAN = os.environ.get('DASHBOARD_SCHADUW', '1') != '0'
+_schaduw = shadow.ShadowWorker(lambda p: shadow.run(p, db, kv_lees, kv_zet, LAT, LON))
+
+
+def schaduw_plannen(p):
+    """Laat de container zelf een plan maken voor dit pakket (op de achtergrond)."""
+    if SCHADUW_AAN:
+        _schaduw.submit(p)
+
+
+# ---------------------------------------------------------------------
 # Werkelijk verbruik per kwartier
 # ---------------------------------------------------------------------
 def met_verbruik(rijen):
@@ -257,7 +248,8 @@ def met_verbruik(rijen):
                 if all(vorige[k] is not None and d[k] is not None for k in tellers):
                     da = d['afn'] - vorige['afn']
                     dter = d['ter'] - vorige['ter']
-                    accu = (d['uit1'] - vorige['uit1']) + (d['uit2'] - vorige['uit2']) - (d['in1'] - vorige['in1']) - (d['in2'] - vorige['in2'])
+                    accu = ((d['uit1'] - vorige['uit1']) + (d['uit2'] - vorige['uit2'])
+                            - (d['in1'] - vorige['in1']) - (d['in2'] - vorige['in2']))
                     pv = (vorige['pv_w'] or 0) / 1000 * 0.25
                     v = da - dter + accu + pv
                     if 0 <= da < 5 and 0 <= dter < 5 and -0.2 <= v < 5:
@@ -309,7 +301,8 @@ def api_dag(dag):
         vorige_dag = (datetime.strptime(dag, '%Y-%m-%d') - timedelta(days=1)).strftime('%Y-%m-%d')
         bron = None
         for d in (dag, vorige_dag):
-            vsp = con.execute('SELECT * FROM voorspelling WHERE dag = ? AND t >= ? AND t < ? ORDER BY t', (d, van, tot)).fetchall()
+            vsp = con.execute('SELECT * FROM voorspelling WHERE dag = ? AND t >= ? AND t < ? ORDER BY t',
+                              (d, van, tot)).fetchall()
             if vsp:
                 bron = d
                 break
@@ -328,6 +321,11 @@ def api_week():
         week, _ = kv_lees(con, 'week')
         week_log, _ = kv_lees(con, 'week_log', [])
     return {'score': score or {}, 'week': week, 'week_log': week_log or []}
+
+
+def api_schaduw():
+    with db() as con:
+        return shadow.summary(con)
 
 
 def api_model():
@@ -350,7 +348,7 @@ MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=ut
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'AccuDashboard/1.0'
+    server_version = f'Laadplanner/{__version__}'
 
     def log_message(self, fmt, *args):
         if os.environ.get('DASHBOARD_LOG'):
@@ -378,8 +376,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_week())
             if u.path == '/api/model':
                 return self.stuur(200, api_model())
+            if u.path == '/api/schaduw':
+                return self.stuur(200, api_schaduw())
             if u.path == '/health':
-                return self.stuur(200, {'ok': True})
+                return self.stuur(200, {'ok': True, 'versie': __version__})
         except Exception as e:  # noqa: BLE001
             return self.stuur(500, {'fout': str(e)})
         # statische bestanden
@@ -403,7 +403,9 @@ class Handler(BaseHTTPRequestHandler):
             p = json.loads(self.rfile.read(lengte))
             if not isinstance(p, dict):
                 raise ValueError('geen object')
-            return self.stuur(200, verwerk(p))
+            antwoord = verwerk(p)
+            schaduw_plannen(p)
+            return self.stuur(200, antwoord)
         except Exception as e:  # noqa: BLE001
             return self.stuur(400, {'fout': str(e)})
 
@@ -412,5 +414,5 @@ if __name__ == '__main__':
     if not TOKEN:
         print('LET OP: DASHBOARD_TOKEN is leeg, Homey kan dan niets aanleveren.')
     init_db()
-    print(f'Accu-dashboard luistert op poort {POORT}, database {DB_PAD}')
+    print(f'Laadplanner {__version__} luistert op poort {POORT}, database {DB_PAD}')
     ThreadingHTTPServer(('0.0.0.0', POORT), Handler).serve_forever()

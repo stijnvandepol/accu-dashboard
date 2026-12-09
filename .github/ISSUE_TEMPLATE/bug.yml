@@ -1,0 +1,31 @@
+name: Bug
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you see, and what did you expect? Screenshots of the dashboard help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The version from http://<your-server>/health, or the image tag.
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: Batteries (brand, number), Homey model, energy contract. Leave out tokens, addresses and device ids.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Output of `docker compose logs --tail 100`, without tokens.
+      render: text
