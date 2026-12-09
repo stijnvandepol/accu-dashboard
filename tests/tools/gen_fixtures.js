@@ -7,10 +7,13 @@ const fs = require('fs');
 const path = require('path');
 const BRON = process.argv[2];
 const UIT = process.argv[3];
-const code = fs.readFileSync(BRON, 'utf8').replace(/const DASHBOARD_URL = '[^']*';/, "const DASHBOARD_URL = '';");
+// INGEST_UIT=<map>: vang ook het pakket op dat de planner naar het dashboard stuurt (voor de schaduwmodus)
+const INGEST_UIT = process.env.INGEST_UIT;
+const code = fs.readFileSync(BRON, 'utf8').replace(/const DASHBOARD_URL = '[^']*';/,
+  INGEST_UIT ? "const DASHBOARD_URL = 'http://vang/api/ingest';" : "const DASHBOARD_URL = '';");
 
-const V1 = 'b403bed7-4a9a-4c3b-9b27-2d405bf13cb5', V2 = 'd999a3c8-455a-4b03-a2a4-0af46947ec55';
-const P1 = '3c27a341-73ab-4ec3-bc03-31a93fb8a4d6', PVG = '5d016ed3-b985-47ed-8f59-cd1e4c06365b', PVH = '05660e12-019f-46ad-b8f8-e5bb2540d5d6';
+const V1 = 'homey-id-venus1', V2 = 'homey-id-venus2';
+const P1 = 'homey-id-p1', PVG = 'homey-id-pv-garage', PVH = 'homey-id-pv-huis';
 
 // prijscurve in de vorm van een Nederlandse winterdag (marktprijs excl. btw, EUR/kWh)
 function frankDag(dag, schaal, piek) {
@@ -81,6 +84,11 @@ async function draai(sc) {
   const antwoorden = {};
   const fetch = async (url, opt) => {
     let body;
+    if (INGEST_UIT && url.includes('/api/ingest')) {
+      fs.mkdirSync(INGEST_UIT, { recursive: true });
+      fs.writeFileSync(path.join(INGEST_UIT, sc.naam + '.json'), opt.body);
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
     if (url.includes('frankenergie')) {
       const dag = JSON.parse(opt.body).query.match(/date: "([^"]+)"/)[1];
       body = { data: { marketPrices: { electricityPrices: frankDag(dag, sc.schaal, sc.piek) } } };

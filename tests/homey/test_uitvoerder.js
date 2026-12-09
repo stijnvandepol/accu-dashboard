@@ -1,7 +1,7 @@
 // Test van Accu-Uitvoerder.js met een nagebootste Homey en container.
 const fs = require('fs');
 const code0 = fs.readFileSync(require('path').join(__dirname, '../../homey/Accu-Uitvoerder.js'), 'utf8');
-const V1 = 'b403bed7-4a9a-4c3b-9b27-2d405bf13cb5', V2 = 'd999a3c8-455a-4b03-a2a4-0af46947ec55';
+const V1 = 'homey-id-venus1', V2 = 'homey-id-venus2';
 async function run(naam, { url = 'http://c', antwoord, faalt, cache, soc = [50, 50], temp = 4, i = [1, 1, 1], net = 800 }) {
   const code = code0.replace("const CONTAINER_URL = '';", `const CONTAINER_URL = '${url}';`);
   const store = cache ? { uitvoerder_cache: cache } : {};
@@ -9,7 +9,7 @@ async function run(naam, { url = 'http://c', antwoord, faalt, cache, soc = [50, 
   const dev = {
     [V1]: caps({ measure_battery: soc[0], measure_temperature: temp, measure_power_ongrid: 0, last_message_received: 10 }),
     [V2]: caps({ measure_battery: soc[1], measure_temperature: temp, measure_power_ongrid: 0, last_message_received: 10 }),
-    '3c27a341-73ab-4ec3-bc03-31a93fb8a4d6': caps({ measure_power: net, 'measure_current.l1': i[0], 'measure_current.l2': i[1], 'measure_current.l3': i[2] }),
+    'homey-id-p1': caps({ measure_power: net, 'measure_current.l1': i[0], 'measure_current.l2': i[1], 'measure_current.l3': i[2] }),
   };
   const kaarten = [];
   const Homey = { devices: { getDevice: async ({ id }) => ({ capabilitiesObj: dev[id] || {} }) }, flow: { runFlowCardAction: async a => { kaarten.push(a.id.split(':').pop() + (a.args.power != null ? ' ' + a.args.power : a.args.text ? ' "' + a.args.text + '"' : '')); } } };

@@ -25,16 +25,16 @@
 // =====================================================================
 
 // ---------- apparaten ----------
-const AIRCO_ID = '1a89e8f1-521f-404b-ac01-257f287191ed';
-const NEFIT_ID = 'e72e9cf6-9b17-4510-9d9d-e14d74d79b40';
-const P1_ID    = '3c27a341-73ab-4ec3-bc03-31a93fb8a4d6';
+const AIRCO_ID = 'homey-id-airco';
+const NEFIT_ID = 'homey-id-cv-ketel';
+const P1_ID    = 'homey-id-p1';
 const ZON = [   // omvormers: [apparaat, capability met het vermogen in W]
-  ['5d016ed3-b985-47ed-8f59-cd1e4c06365b', 'measure_power'],
-  ['05660e12-019f-46ad-b8f8-e5bb2540d5d6', 'measure_devicecapabilities_number-custom_12.number1'],
+  ['homey-id-pv-garage', 'measure_power'],
+  ['homey-id-pv-huis', 'measure_devicecapabilities_number-custom_12.number1'],
 ];
 const ACCUS = [   // min = ondergrens in %, gelijk aan de Laadplanner
-  { id: 'b403bed7-4a9a-4c3b-9b27-2d405bf13cb5', min: 30 },   // Venus1
-  { id: 'd999a3c8-455a-4b03-a2a4-0af46947ec55', min: 12 },   // Venus2
+  { id: 'homey-id-venus1', min: 30 },   // Venus1
+  { id: 'homey-id-venus2', min: 12 },   // Venus2
 ];
 
 // ---------- instellingen ----------

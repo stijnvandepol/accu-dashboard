@@ -1,0 +1,11 @@
+# only app/ is copied into the image; keep the build context small and free of local data
+.git
+.github
+data/
+tests/
+homey/
+docs/
+.env
+**/__pycache__
+**/*.db
+**/*.db-*

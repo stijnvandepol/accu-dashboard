@@ -325,8 +325,29 @@
     $('t-config').querySelectorAll('tbody td:last-child').forEach(td => { td.className = 'uitleg'; });
   }
 
+  // ---------- schaduwmodus ----------
+  async function laadSchaduw() {
+    const d = await haal('/api/schaduw');
+    const t = d.totals || {};
+    const tegel = (label, x) => ({
+      label, waarde: x && x.quarters ? nl(100 * x.same / x.quarters, 0) + '%' : '-',
+      delta: x && x.quarters ? x.same + ' van ' + x.quarters + ' kwartieren gelijk' + (x.errors ? ', ' + x.errors + ' zonder plan' : '') : 'nog geen metingen',
+    });
+    const week = t['7d'] || {};
+    tegels($('tegels-schaduw'), [
+      tegel('Zelfde besluit, 24 uur', t['24h']), tegel('Zelfde besluit, 7 dagen', week), tegel('Zelfde besluit, 30 dagen', t['30d']),
+      { label: 'Zelfde plan (7 dagen)', waarde: week.plan_match_pct != null ? nl(week.plan_match_pct, 1) + '%' : '-', delta: 'kwartieren in het hele plan met dezelfde actie' },
+    ]);
+    const lijst = d.differences || [];
+    $('schaduw-uitleg').textContent = lijst.length ? 'Laatste kwartieren waarin de besluiten verschilden:' : 'Geen verschillen of fouten gevonden.';
+    const rijen = lijst.map(v => [
+      G.fDag.format(new Date(tijdVan(v.quarter))) + ' ' + fTijd.format(new Date(tijdVan(v.quarter))), v.homey_action || '-', v.planner_action || '-',
+      v.error ? 'geen plan: ' + v.error : (v.plan_match_pct != null ? nl(v.plan_match_pct, 1) + '% van het plan gelijk' : '-')]);
+    $('t-schaduw').replaceChildren(rijen.length ? G.tabel(['Kwartier', 'Homey', 'Container', 'Toelichting'], rijen, [3]) : document.createTextNode(''));
+  }
+
   // ---------- tabs en verversen ----------
-  const LADERS = { nu: laadNu, dag: laadDag, week: laadWeek, model: laadModel };
+  const LADERS = { nu: laadNu, dag: laadDag, week: laadWeek, model: async () => { await laadModel(); await laadSchaduw().catch(() => {}); } };
   let actief = 'nu';
   async function toon(tab) {
     actief = tab;

@@ -25,11 +25,11 @@ const CONTAINER_TOKEN = '';          // gelijk aan DASHBOARD_TOKEN in .env van d
 const TIMEOUT_MS = 8000;
 const CACHE_MAX_MIN = 120;           // zo lang mag het laatst ontvangen plan gebruikt worden
 
-const VENUS1 = 'b403bed7-4a9a-4c3b-9b27-2d405bf13cb5';      // voedt de koelkast via de noodstroomuitgang
-const VENUS2 = 'd999a3c8-455a-4b03-a2a4-0af46947ec55';
-const P1 = '3c27a341-73ab-4ec3-bc03-31a93fb8a4d6';
-const PV_GARAGE = '5d016ed3-b985-47ed-8f59-cd1e4c06365b';   // measure_power in W
-const PV_HUIS = '05660e12-019f-46ad-b8f8-e5bb2540d5d6';     // custom number1 in W
+const VENUS1 = 'homey-id-venus1';      // voedt de koelkast via de noodstroomuitgang
+const VENUS2 = 'homey-id-venus2';
+const P1 = 'homey-id-p1';
+const PV_GARAGE = 'homey-id-pv-garage';   // measure_power in W
+const PV_HUIS = 'homey-id-pv-huis';     // custom number1 in W
 const ACCUS = [
   { id: VENUS1, naam: 'Venus1', min: 30 },
   { id: VENUS2, naam: 'Venus2', min: 12 },
