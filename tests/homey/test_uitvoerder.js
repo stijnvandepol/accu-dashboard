@@ -45,6 +45,15 @@ const tests = {
     assert.strictEqual(r.store.laadplan.regels.length, 2);
     assert.strictEqual(r.store.laadplan.actie, 'LADEN');
   },
+  async 'keeps advice that is still valid for other scripts'() {
+    const preheat = { soort: 'voorverwarmen', apparaat: 'verwarming', graden: 1, tot: UNTIL, reden: 'test' };
+    const old = { ...preheat, tot: '2026-12-09T09:30:00Z' };
+    let r = await runLink({ devices: devices(), fetch: ok({ ...normal, adviezen: [preheat, old, null, 'x'] }), nowMs: NOW });
+    assert.deepStrictEqual(r.store.laadplan_adviezen, [preheat]);
+    assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -2500', 'venus2 auto_mode'], 'advice never changes the commands');
+    r = await runLink({ devices: devices(), fetch: down, nowMs: NOW, store: { laadplan_adviezen: [preheat] } });
+    assert.deepStrictEqual(r.store.laadplan_adviezen, [], 'no container: no advice left behind');
+  },
   async 'sends the history once an hour'() {
     const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: Date.parse('2026-12-09T09:05:00Z'), store: { accu_log: [[1]] } });
     assert.deepStrictEqual(r.request.body.historie, { accu_log: [[1]] });

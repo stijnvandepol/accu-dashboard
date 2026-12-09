@@ -24,6 +24,8 @@
 //   laadplan_fout     last error or warning (also posted on the timeline)
 //   uitvoerder_cache  last answer of the container, for the fallback
 //   laadplan_override manual override set from Homey: { actie, tot }
+//   laadplan_adviezen advice for other consumers that is valid now, e.g. [{ soort: 'voorverwarmen', graden: 1,
+//                     tot, reden }]; empty when there is none. A climate script or flow can read it.
 //   accu_log          quarter measurements kept by the script Accu-Logboek; sent once an hour
 // =====================================================================
 
@@ -239,6 +241,11 @@ if (LIVE) global.set('laadplan_actie', previous);
 if (LIVE && Array.isArray(answer.plan)) {
   global.set('laadplan', { gemaakt: answer.gemaakt || now.toISOString(), live: true, actie: (answer.plan.find(x => x[0] === quarter) || [])[1] || null, regels: answer.plan, bron: source });
 }
+
+// advice for other consumers: only what is still valid, so a stored answer never leaves old advice behind
+const advice = (Array.isArray(answer.adviezen) ? answer.adviezen : [])
+  .filter(a => a && typeof a.soort === 'string' && new Date(a.tot).getTime() > now.getTime());
+if (LIVE && mode !== 'status') global.set('laadplan_adviezen', advice);
 
 const summary = 'Uitvoerder ' + quarter + ' UTC | ' + (LIVE ? 'LIVE' : 'PROEF, niets aangestuurd') + ' | ' + source + ' | ' + done.join(', ');
 console.log(summary);

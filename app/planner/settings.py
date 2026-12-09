@@ -82,6 +82,7 @@ PROFILE_NUMBERS: dict[str, tuple[float, float, str]] = {
 PROFILE_FLAGS: dict[str, str] = {
     'allow_selling': 'Ontladen naar het net toestaan (verkopen)',
     'solar_per_quarter': 'Zonvoorspelling vloeiend per kwartier',
+    'heating_advice': 'Advies voor voorverwarmen meesturen (airco of warmtepomp)',
 }
 PROFILE_CHOICES: dict[str, tuple[str, dict[str, str]]] = {
     'price_source': ('Prijsbron', PRICE_SOURCES),

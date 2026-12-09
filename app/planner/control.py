@@ -15,8 +15,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from . import advice, sources
 from . import score as score_log
-from . import sources
 from .config import PlannerConfig
 from .core import AUTO, BatteryState, PlanError, PlanInput, PlanResult, make_plan
 from .shadow import Connect, DbCache, KvRead, KvWrite, _history, load_config
@@ -217,7 +217,7 @@ def _response(now: int, cfg: PlannerConfig, strategy: str, result: PlanResult) -
             for c in result.commands
         ],
         'plan': plan,
-        'adviezen': [],
+        'adviezen': advice.preheat(plan, now // QUARTER_MS * QUARTER_MS) if cfg.heating_advice else [],
         'waarschuwingen': result.warnings,
     }
 

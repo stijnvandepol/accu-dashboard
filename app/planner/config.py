@@ -70,6 +70,7 @@ class PlannerConfig:
     default_consumption_w: float = 350
     vat: float = 0.21
     feed_in_markup: float = 0.0182  # EUR/kWh on top of the market price after net metering ends
+    heating_advice: bool = False  # send preheat advice for a heat pump or air conditioner along (advice.py)
     price_source: str = 'frank'  # see sources.PRICE_SOURCES
     price_markup: float = 0.02  # supplier markup incl. VAT, for a source that only knows the market price
     price_energy_tax: float = 0.11  # energy tax incl. VAT, idem; fill in the rate of the year

@@ -34,6 +34,7 @@
     "fixed_feed_in": 0.05,
     "allow_selling": false,
     "solar_per_quarter": false,
+    "heating_advice": false,
     "price_source": "frank"
   },
   "instellingen": {
