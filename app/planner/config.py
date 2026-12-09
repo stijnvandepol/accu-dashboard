@@ -70,6 +70,11 @@ class PlannerConfig:
     default_consumption_w: float = 350
     vat: float = 0.21
     feed_in_markup: float = 0.0182  # EUR/kWh on top of the market price after net metering ends
+    price_source: str = 'frank'  # see sources.PRICE_SOURCES
+    price_markup: float = 0.02  # supplier markup incl. VAT, for a source that only knows the market price
+    price_energy_tax: float = 0.11  # energy tax incl. VAT, idem; fill in the rate of the year
+    fixed_price: float = 0.27  # EUR/kWh all-in, for the fixed tariff
+    fixed_feed_in: float = 0.05  # EUR/kWh for export after net metering ends, for the fixed tariff
     net_metering_until: str = '2027-01-01T00:00:00+01:00'
     allow_selling: bool = False
     # False: the plan never charges from the grid on purpose; it only stores solar surplus and chooses when

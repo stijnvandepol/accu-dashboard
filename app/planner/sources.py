@@ -1,4 +1,4 @@
-"""External data for the planner: quarter prices (Frank Energie), a price forecast (EpexPredictor)
+"""External data for the planner: quarter prices (one of PRICE_SOURCES), a price forecast (EpexPredictor)
 and solar irradiance (Open-Meteo). Every source caches its answer; on a network error the cache is used.
 
 The caller supplies a Cache: get(key) -> value or None, and set(key, value).
@@ -14,17 +14,19 @@ import logging
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from datetime import datetime, tzinfo
 from functools import partial
 from typing import Any, Protocol
 
 from .config import PlannerConfig
 from .core import QuarterPrice
-from .timeutil import DAY_MS, HOUR_MS, get_tz, local_day, local_hour, parse_iso
+from .timeutil import DAY_MS, HOUR_MS, QUARTER_MS, format_minute, get_tz, local_day, local_hour, parse_iso, to_ms
 
 log = logging.getLogger(__name__)
 
 TIMEOUT_S = 10
 FRANK_URL = 'https://graphql.frankenergie.nl/'
+ENERGYZERO_URL = 'https://api.energyzero.nl/v1/energyprices'
 FRANK_QUERY = (
     'query { marketPrices(date: "%s", resolution: PT15M) { electricityPrices '
     '{ from till marketPrice marketPriceTax sourcingMarkupPrice energyTaxPrice } } }'
@@ -88,37 +90,140 @@ def _fetch[T](name: str, now_ms: int, cache: Cache, request: Callable[[], T]) ->
     return result
 
 
-def frank_prices(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool = True) -> list[QuarterPrice]:
-    """Quarter prices for today and, after 13:00 local time, tomorrow. A complete day is cached for good.
+# ---------------------------------------------------------------------------
+# Prices: one function for the planner, a module-level entry per source
+# ---------------------------------------------------------------------------
+# A stored quarter is a dict in the shape Frank delivers: from, marketPrice (excl. VAT) and, when the source knows
+# them, marketPriceTax, sourcingMarkupPrice and energyTaxPrice (incl. VAT). A source that only knows the market
+# price leaves those out; VAT, markup and energy tax then come from the household profile.
+SOURCE_FRANK, SOURCE_ENERGYZERO, SOURCE_FIXED = 'frank', 'energyzero', 'vast'
+PRICE_SOURCES = {
+    SOURCE_FRANK: 'Frank Energie (dynamisch, alles inbegrepen)',
+    SOURCE_ENERGYZERO: 'Day-ahead via EnergyZero, met eigen opslag en belasting',
+    SOURCE_FIXED: 'Vast tarief',
+}
+FIXED_DAYS_AHEAD = 8
+
+
+def _frank_day(day: str, start_ms: int, end_ms: int) -> list[dict]:
+    answer = _post_json(FRANK_URL, {'query': FRANK_QUERY % day})
+    return (((answer.get('data') or {}).get('marketPrices') or {}).get('electricityPrices')) or []
+
+
+def _energyzero_day(day: str, start_ms: int, end_ms: int) -> list[dict]:
+    """Hourly day-ahead prices excl. VAT, repeated for the four quarters of each hour."""
+    stamp = lambda ms: format_minute(ms) + ':00Z'  # noqa: E731
+    query = urllib.parse.urlencode(
+        {
+            'fromDate': stamp(start_ms),
+            'tillDate': stamp(end_ms - 60_000),
+            'interval': 4,
+            'usageType': 1,
+            'inclBtw': 'false',
+        }
+    )
+    quarters = []
+    for hour in _get_json(f'{ENERGYZERO_URL}?{query}').get('Prices') or []:
+        start = parse_iso(hour['readingDate'])
+        if start_ms <= start < end_ms:
+            quarters += [{'from': stamp(start + q * QUARTER_MS), 'marketPrice': float(hour['price'])} for q in range(4)]
+    return sorted(quarters, key=lambda x: x['from'])
+
+
+_DAY_SOURCES: dict[str, Callable[[str, int, int], list[dict]]] = {
+    SOURCE_FRANK: _frank_day,
+    SOURCE_ENERGYZERO: _energyzero_day,
+}
+
+
+def price_cache_key(source: str) -> str:
+    return 'source_prices' if source == SOURCE_FRANK else f'source_prices_{source}'
+
+
+def _local_midnight(day: str, tz: tzinfo) -> int:
+    return to_ms(datetime.strptime(day, '%Y-%m-%d').replace(tzinfo=tz))
+
+
+def _fixed_days(now_ms: int, cfg: PlannerConfig) -> dict[str, list[dict]]:
+    """A fixed tariff needs no source: the same price for every quarter, far enough ahead for the horizon."""
+    tz = get_tz(cfg.timezone)
+    days: dict[str, list[dict]] = {}
+    start = _local_midnight(local_day(now_ms, tz), tz)
+    end = _local_midnight(local_day(now_ms + FIXED_DAYS_AHEAD * DAY_MS, tz), tz)
+    for t in range(start, end, QUARTER_MS):
+        days.setdefault(local_day(t, tz), []).append(
+            {'from': format_minute(t) + ':00Z', 'marketPrice': cfg.fixed_price, 'feedIn': cfg.fixed_feed_in}
+        )
+    return days
+
+
+def _fetched_days(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool) -> dict[str, list[dict]]:
+    """Today and, after 13:00 local time, tomorrow. A complete day is cached for good.
     With fetch=False only the cache is read (for callers that must answer quickly)."""
+    source = cfg.price_source
     tz = get_tz(cfg.timezone)
     today, tomorrow = local_day(now_ms, tz), local_day(now_ms + DAY_MS, tz)
-    days: dict[str, list] = cache.get('source_prices') or {}
-    raw: list[dict] = []
+    key = price_cache_key(source)
+    days: dict[str, list] = cache.get(key) or {}
     for day in (today, tomorrow):
         prices = days.get(day)
-        if not isinstance(prices, list) or len(prices) < FULL_DAY_QUARTERS:
-            if day == tomorrow and local_hour(now_ms, tz) < TOMORROW_AFTER_HOUR:
-                continue
-            if fetch:
-                try:
-                    request = partial(_post_json, FRANK_URL, {'query': FRANK_QUERY % day})
-                    answer = _fetch('frank', now_ms, cache, request)
-                except SourceUnavailable:
-                    answer = {}  # use what is cached
-                fetched = (((answer.get('data') or {}).get('marketPrices') or {}).get('electricityPrices')) or []
-                if fetched:
-                    prices = days[day] = fetched
-        if isinstance(prices, list):
-            raw += prices
+        if isinstance(prices, list) and len(prices) >= FULL_DAY_QUARTERS:
+            continue
+        if not fetch or (day == tomorrow and local_hour(now_ms, tz) < TOMORROW_AFTER_HOUR):
+            continue
+        start = _local_midnight(day, tz)
+        end = _local_midnight(local_day(start + 36 * HOUR_MS, tz), tz)  # the next local midnight, also on DST days
+        try:
+            fetched = _fetch(source, now_ms, cache, partial(_DAY_SOURCES[source], day, start, end))
+        except SourceUnavailable:
+            fetched = []  # use what is cached
+        if fetched:
+            days[day] = fetched
     if fetch:
-        cache.set('source_prices', {day: p for day, p in days.items() if day >= today})
+        cache.set(key, {day: p for day, p in days.items() if day >= today})
+    return {day: p for day, p in days.items() if day in (today, tomorrow) and isinstance(p, list)}
+
+
+def price_records(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool = False) -> dict[str, list[dict]]:
+    """Stored quarters per local day, completed with VAT, markup and energy tax from the profile where the
+    source does not deliver them. The same shape for every source."""
+    days = _fixed_days(now_ms, cfg) if cfg.price_source == SOURCE_FIXED else _fetched_days(now_ms, cfg, cache, fetch)
+    fixed = cfg.price_source == SOURCE_FIXED
+    complete = {
+        'marketPriceTax': 0.0 if fixed else None,
+        'sourcingMarkupPrice': 0.0 if fixed else cfg.price_markup,
+        'energyTaxPrice': 0.0 if fixed else cfg.price_energy_tax,
+    }
+    return {
+        day: [
+            x
+            if 'marketPriceTax' in x
+            else {**x, **complete, 'marketPriceTax': 0.0 if fixed else x['marketPrice'] * cfg.vat}
+            for x in quarters
+        ]
+        for day, quarters in days.items()
+    }
+
+
+def prices(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool = True) -> list[QuarterPrice]:
+    """Quarter prices from the price source of the household, oldest first."""
     return [
         QuarterPrice(
-            parse_iso(x['from']), x['marketPrice'], x['marketPriceTax'], x['sourcingMarkupPrice'], x['energyTaxPrice']
+            parse_iso(x['from']),
+            x['marketPrice'],
+            x['marketPriceTax'],
+            x['sourcingMarkupPrice'],
+            x['energyTaxPrice'],
+            x.get('feedIn'),
         )
-        for x in raw
+        for _, quarters in sorted(price_records(now_ms, cfg, cache, fetch).items())
+        for x in quarters
     ]
+
+
+def forecast(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool = True) -> list[tuple[int, float]] | None:
+    """Predicted market prices after the known ones; none for a fixed tariff."""
+    return None if cfg.price_source == SOURCE_FIXED else price_forecast(now_ms, cache, fetch)
 
 
 def price_forecast(now_ms: int, cache: Cache, fetch: bool = True) -> list[tuple[int, float]] | None:
@@ -194,6 +299,6 @@ def daily_weather(cfg: PlannerConfig) -> dict[str, dict[str, float | None]]:
 
 def refresh(now_ms: int, cfg: PlannerConfig, cache: Cache) -> None:
     """Brings all caches up to date; can take seconds per source."""
-    frank_prices(now_ms, cfg, cache)
-    price_forecast(now_ms, cache)
+    prices(now_ms, cfg, cache)
+    forecast(now_ms, cfg, cache)
     irradiance(now_ms, cfg, cache)

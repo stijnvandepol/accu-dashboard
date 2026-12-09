@@ -165,8 +165,8 @@ def _plan_input(
     return PlanInput(
         now_ms=now,
         config=cfg,
-        prices=sources.frank_prices(now, cfg, cache, fetch=False),
-        price_forecast=sources.price_forecast(now, cache, fetch=False),
+        prices=sources.prices(now, cfg, cache, fetch=False),
+        price_forecast=sources.forecast(now, cfg, cache, fetch=False),
         irradiance=sources.irradiance(now, cfg, cache, fetch=False),
         history=history,
         solar_log=solar_log,

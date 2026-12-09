@@ -61,6 +61,7 @@ class QuarterPrice:
     market_vat: float  # VAT over the market price
     markup: float  # supplier markup incl. VAT
     energy_tax: float  # energy tax incl. VAT
+    feed_in: float | None = None  # fixed price per exported kWh after net metering; None: market price + markup
 
     @property
     def buy(self) -> float:
@@ -259,7 +260,11 @@ def build_slots(inp: PlanInput, quarter_start: int) -> tuple[list[_Slot], int]:
     t = quarter_start
     while t in known_prices:
         p = known_prices[t]
-        slots.append(_Slot(t, p.buy, sell_price(t, p.buy, p.market), predicted=False))
+        if p.feed_in is not None and t >= net_metering_until:
+            sell = p.feed_in - cfg.feed_in_cost
+        else:
+            sell = sell_price(t, p.buy, p.market)
+        slots.append(_Slot(t, p.buy, sell, predicted=False))
         t += QUARTER_MS
     known = len(slots)
     if known < 4:
