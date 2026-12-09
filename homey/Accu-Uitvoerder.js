@@ -44,7 +44,8 @@ const BATTERIES = [
   { name: 'accu-1', id: 'homey-id-venus1', driver: 'marstek_venus', min: 30 },   // reserve for the backup output
   { name: 'accu-2', id: 'homey-id-venus2', driver: 'marstek_venus', min: 12 },
 ];
-// Another kind of battery: { name: 'accu-1', id: '...', driver: 'homey_target_power', min: 10, maxW: 2200 }
+// Another kind of battery: { name: 'accu-1', id: '...', driver: 'homey_target_power', min: 20, maxW: 2200 }
+// min is only kept by this script when it is above HARDWARE_MIN_PCT below; set that to what your battery guards itself.
 
 // safety (always applies, also when the container says otherwise)
 const PHASE_MAX_A = 25 * 0.9;        // main fuse 3x25 A with 10% margin

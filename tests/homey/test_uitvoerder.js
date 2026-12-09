@@ -56,7 +56,7 @@ const tests = {
   },
   async 'second driver: a battery with Homey target power'() {
     const S = 'homey-id-sessy';
-    const batteries = "[{ name: 'accu-1', id: 'homey-id-sessy', driver: 'homey_target_power', min: 10, maxW: 1700 }]";
+    const batteries = "[{ name: 'accu-1', id: 'homey-id-sessy', driver: 'homey_target_power', min: 20, maxW: 1700 }]";
     const home = soc => ({ ...devices(), [S]: { measure_battery: soc, measure_power: -300, 'meter_power.charged': 12.5, 'meter_power.discharged': 9 } });
     const sets = r => r.sets.map(x => x.deviceId.replace('homey-id-', '') + ' ' + x.capabilityId + ' ' + x.value);
     let r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'LADEN', 2500)])), nowMs: NOW, batteries });
@@ -69,7 +69,7 @@ const tests = {
     assert.deepStrictEqual(sets(r), ['sessy target_power_mode homey', 'sessy target_power 0']);
     r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'AUTO')])), nowMs: NOW, batteries, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
     assert.deepStrictEqual(sets(r), ['sessy target_power_mode device'], 'AUTO hands control back to the battery');
-    r = await runLink({ devices: home(9), fetch: ok(answer([command('accu-1', 'ONTLADEN', 800)])), nowMs: NOW, batteries });
+    r = await runLink({ devices: home(19), fetch: ok(answer([command('accu-1', 'ONTLADEN', 800)])), nowMs: NOW, batteries });
     assert.deepStrictEqual(sets(r), ['sessy target_power_mode homey', 'sessy target_power 0'], 'the reserve still wins');
     r = await runLink({ devices: home(50), fetch: down, nowMs: NOW, batteries, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
     assert.deepStrictEqual(sets(r), ['sessy target_power_mode device'], 'no container and no stored plan: back to its own logic');
