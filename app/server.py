@@ -224,6 +224,9 @@ def verwerk(p):
             if isinstance(eigen, dict) and isinstance(p['score'], dict):
                 samen = {**eigen, **p['score']}
                 p = {**p, 'score': {dag: samen[dag] for dag in sorted(samen)[-score_log.KEEP_DAYS:]}}
+        if isinstance(p.get('config'), dict):   # Homey kent alleen zijn eigen instellingen: de rest blijft staan
+            eigen = kv_lees(con, 'config')[0]
+            p = {**p, 'config': {**(eigen if isinstance(eigen, dict) else {}), **p['config']}}
         for k in ('status', 'score', 'week', 'week_log', 'config', 'profiel', 'model'):
             if p.get(k) is not None:
                 kv_zet(con, k, p[k])
@@ -473,6 +476,8 @@ def api_instellingen():
         logboek, _ = kv_lees(con, settings.LOG_KEY, [])
         strategie = control.read_state(con, kv_lees)['strategie']
         bevestigd = bool(kv_lees(con, 'setup_klaar')[0])
+        stuurt = sturing_staat(con)['stuurt']
+        homey_leert = control.homey_owns_learning(con, kv_lees, int(time.time() * 1000))
     veld = lambda grenzen: {k: {'min': v[0], 'max': v[1], 'label': v[2]} for k, v in grenzen.items()}  # noqa: E731
     return {
         'profiel': settings.profile_view(profiel),
@@ -486,6 +491,8 @@ def api_instellingen():
         'logboek': (logboek or [])[-30:],
         'kan_wijzigen': bool(WACHTWOORD),
         'bevestigd': bevestigd,
+        'stuurt': stuurt,
+        'homey_leert': homey_leert,
     }
 
 

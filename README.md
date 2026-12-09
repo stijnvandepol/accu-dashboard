@@ -75,15 +75,18 @@ The household profile is stored in the database; on first start the reference ho
 **Instellingen** to make it yours (needs `DASHBOARD_WACHTWOORD`; without it the tab is read-only):
 
 - **Huis en accu's**: one or two batteries (name, reserve, capacity, power), main fuse, panel tilt and direction,
-  time zone, VAT, the end of net metering. The battery names must equal the logical names in *Accu-Uitvoerder*.
+  VAT, the end of net metering. The battery names must equal the logical names in *Accu-Uitvoerder*; that script
+  also guards reserve, fuse and cold with its own values, so change those there too.
 - **Planner**: the twelve planner settings. The weekly review keeps tuning the first eight; a value you set by hand
   is its new starting point.
 - **Back-up en voorbeelden**: export and import everything as one JSON file (no location, token, password or key),
   or load an example: *Referentiehuis* (two batteries, dynamic contract) or *Eenvoudig huis* (one battery that only
   stores solar surplus).
 - Every change is checked, takes effect at the next plan and is logged with who made it.
+- While the old Homey script still plans, the tab says so: the settings only count once *Accu-Uitvoerder* asks the
+  container for the plan. Values you set by hand survive the old script's quarterly delivery.
 
-Not there yet: a step-by-step wizard, generating the Homey script with your token and names filled in, and other
+Not there yet: a step-by-step wizard, the time zone (the dashboard shows Dutch time), generating the Homey script with your token and names filled in, and other
 price sources than Frank Energie (so a fixed contract is approximated by the strategy *eigen verbruik zon*).
 
 ## Connect Homey

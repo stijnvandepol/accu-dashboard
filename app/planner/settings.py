@@ -140,11 +140,12 @@ def checked_profile(current: PlannerConfig, changes: dict[str, Any]) -> PlannerC
     if 'batteries' in changes:
         batteries = _checked_batteries(changes['batteries'])
         values['batteries'] = batteries
-        # the history columns follow the batteries by name; an order kept from before stays as it is
+        # a battery keeps its history column; a new one takes the free column
         names = [b.name for b in batteries]
-        kept = [n for n in current.log_batteries if n in names]
-        columns = kept + sorted(n for n in names if n not in kept)
-        values['log_batteries'] = tuple((columns + ['', ''])[:2])
+        columns = [n if n in names else '' for n in (*current.log_batteries, '', '')[:2]]
+        for name in sorted(n for n in names if n not in columns):
+            columns[columns.index('')] = name
+        values['log_batteries'] = tuple(columns)
     profile = replace(current, **values)
     for b in profile.batteries:
         if b.min_pct >= profile.soc_max_pct:

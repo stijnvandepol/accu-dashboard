@@ -15,6 +15,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - A household with one battery no longer fails on history that still holds a second battery.
+- Planner settings the old Homey script does not know are kept when it delivers its own.
+- Battery names that match nothing in the measurement give a clear "no plan" message.
 
 ## [0.5.0] - 2026-12-09
 

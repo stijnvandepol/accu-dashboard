@@ -407,13 +407,13 @@
     instStand = d;
     const p = d.profiel, v = d.velden;
     $('inst-melding').textContent = !d.kan_wijzigen ? 'Alleen lezen. Stel DASHBOARD_WACHTWOORD in om hier instellingen te wijzigen.'
+      : !d.stuurt ? 'De container stuurt nu niet aan (het oude Homey-script plant nog, of de koppeling is stil). Wat je hier instelt geldt pas zodra Accu-Uitvoerder de container om het plan vraagt.' + (d.homey_leert ? ' De eerste acht planner-instellingen stelt het Homey-script zolang zelf bij.' : '')
       : !d.bevestigd ? 'Eerste keer: dit is het referentiehuis. Loop de gegevens na, of laad onderaan een voorbeeld, en kies Opslaan. De logische namen van de accu\'s (zoals accu-1) moeten gelijk zijn aan die in het script Accu-Uitvoerder.' : '';
     $('inst-accus').replaceChildren(
       el('thead', {}, el('tr', {}, ...['Naam', ...Object.values(v.accu).map(x => x.label), 'In het plan', ''].map(t => el('th', { textContent: t })))),
       el('tbody', {}, ...p.batteries.map(b => accuRij(b, v.accu))));
     $('inst-profiel').replaceChildren(
       ...Object.keys(v.getallen).map(k => el('label', {}, v.getallen[k].label, getalVeld(k, p[k], v.getallen[k].min, v.getallen[k].max))),
-      el('label', {}, 'Tijdzone', el('input', { type: 'text', name: 'timezone', value: p.timezone, required: true })),
       el('label', {}, 'Salderen eindigt op', el('input', { type: 'date', name: 'net_metering_until', value: p.net_metering_until.slice(0, 10), required: true })),
       ...Object.keys(v.vinkjes).map(k => el('label', { className: 'vinkje' }, el('input', { type: 'checkbox', name: k, checked: !!p[k] }), v.vinkjes[k])));
     $('inst-planner').replaceChildren(
@@ -450,7 +450,7 @@
   $('inst-form').addEventListener('submit', e => {
     e.preventDefault();
     const getal = i => Number(i.value);
-    const profiel = { timezone: e.target.elements.timezone.value.trim(), net_metering_until: e.target.elements.net_metering_until.value + 'T00:00:00' };
+    const profiel = { net_metering_until: e.target.elements.net_metering_until.value + 'T00:00:00' };
     for (const k of Object.keys(instStand.velden.getallen)) profiel[k] = getal(e.target.elements[k]);
     for (const k of Object.keys(instStand.velden.vinkjes)) profiel[k] = e.target.elements[k].checked;
     profiel.batteries = [...document.querySelectorAll('#inst-accus tr.accu')].map(rij => {
