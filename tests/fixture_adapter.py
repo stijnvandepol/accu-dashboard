@@ -1,90 +1,131 @@
-"""Turns a fixture of the JavaScript planner (tests/fixtures/js_planner) into planner input,
-and planner commands into the Homey flow cards the JavaScript planner would have sent."""
+"""Turns a fixture of the JavaScript planner (tests/fixtures/js_planner) into planner input, and planner
+commands into the Homey flow cards the JavaScript planner sends, so both can be compared."""
+
+from __future__ import annotations
 
 import json
-import os
 import sys
-from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app'))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'app'))
 
 from planner.config import PlannerConfig  # noqa: E402
-from planner.kern import AccuState, Kwartierprijs, PlanInput  # noqa: E402
-from planner.tijd import UUR_MS  # noqa: E402
+from planner.core import BatteryState, Command, PlanInput, PlanResult, QuarterPrice  # noqa: E402
+from planner.timeutil import HOUR_MS, parse_iso  # noqa: E402
 
-FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'js_planner')
-IDS = {'accu-1': 'homey-id-venus1', 'accu-2': 'homey-id-venus2'}
-P1, PV_GARAGE, PV_HUIS = 'homey-id-p1', 'homey-id-pv-garage', 'homey-id-pv-huis'
-
-
-def ms(iso):
-    return int(datetime.fromisoformat(iso.replace('Z', '+00:00')).astimezone(timezone.utc).timestamp() * 1000)
-
-
-def laad(naam):
-    with open(os.path.join(FIXTURES, naam + '.json'), encoding='utf-8') as f:
-        return json.load(f)
+FIXTURES = Path(__file__).resolve().parent / 'fixtures'
+PLANNER_FIXTURES = FIXTURES / 'js_planner'
+INGEST_FIXTURES = FIXTURES / 'js_ingest'
+DEVICE_IDS = {'accu-1': 'homey-id-venus1', 'accu-2': 'homey-id-venus2'}
+METER, SOLAR_GARAGE, SOLAR_HOUSE = 'homey-id-p1', 'homey-id-pv-garage', 'homey-id-pv-huis'
+SOLAR_HOUSE_CAPABILITY = 'measure_devicecapabilities_number-custom_12.number1'
+FIRST_HOURS = 16  # quarters
 
 
-def namen():
-    return sorted(f[:-5] for f in os.listdir(FIXTURES) if f.endswith('.json'))
+def names() -> list[str]:
+    return sorted(p.stem for p in PLANNER_FIXTURES.glob('*.json'))
 
 
-def plan_input(fx):
-    inv = fx['invoer']
-    api, glob, dev = inv['api'], inv['globals'], inv['apparaten']
-    prijzen = []
-    for sleutel in sorted(k for k in api if k.startswith('frank:')):
-        for x in api[sleutel]['data']['marketPrices']['electricityPrices']:
-            prijzen.append(Kwartierprijs(ms(x['from']), x['marketPrice'], x['marketPriceTax'],
-                                         x['sourcingMarkupPrice'], x['energyTaxPrice']))
+def load(name: str) -> dict[str, Any]:
+    return json.loads((PLANNER_FIXTURES / f'{name}.json').read_text(encoding='utf-8'))
+
+
+def load_ingest(name: str) -> dict[str, Any]:
+    return json.loads((INGEST_FIXTURES / f'{name}.json').read_text(encoding='utf-8'))
+
+
+def frank_prices(api: dict[str, Any]) -> list[QuarterPrice]:
+    prices = []
+    for key in sorted(k for k in api if k.startswith('frank:')):
+        for x in api[key]['data']['marketPrices']['electricityPrices']:
+            prices.append(
+                QuarterPrice(
+                    parse_iso(x['from']),
+                    x['marketPrice'],
+                    x['marketPriceTax'],
+                    x['sourcingMarkupPrice'],
+                    x['energyTaxPrice'],
+                )
+            )
+    return prices
+
+
+def price_forecast(api: dict[str, Any]) -> list[tuple[int, float]] | None:
     epex = api.get('epexpredictor')
-    voorspelling = None if not isinstance(epex, dict) else [(ms(x['startsAt']), x['total']) for x in epex['prices']]
-    h = api['open-meteo']['hourly']
-    instraling = {ms(t + ':00Z') - UUR_MS: (g or 0) for t, g in zip(h['time'], h['global_tilted_irradiance'])}
-    accus = []
-    for naam, id_ in IDS.items():
-        c = dev[id_]
-        accus.append(AccuState(naam, c.get('measure_battery'), c.get('measure_power_ongrid'), c.get('measure_power_offgrid'),
-                               c.get('measure_temperature'), c.get('last_message_received')))
-    p1 = dev[P1]
-    pv = (dev[PV_GARAGE].get('measure_power') or 0) + (dev[PV_HUIS].get('measure_devicecapabilities_number-custom_12.number1') or 0)
-    cfg = PlannerConfig().met_overrides(glob.get('lp_config'))
-    vorige = {naam: glob.get('laadplan_actie', {}).get(id_) for naam, id_ in IDS.items()}
+    return [(parse_iso(x['startsAt']), x['total']) for x in epex['prices']] if isinstance(epex, dict) else None
+
+
+def irradiance(api: dict[str, Any]) -> dict[int, float]:
+    hourly = api['open-meteo']['hourly']
+    return {
+        parse_iso(t + ':00Z') - HOUR_MS: (g or 0)
+        for t, g in zip(hourly['time'], hourly['global_tilted_irradiance'], strict=True)
+    }
+
+
+def plan_input(fixture: dict[str, Any]) -> PlanInput:
+    inv = fixture['invoer']
+    api, store, devices = inv['api'], inv['globals'], inv['apparaten']
+    batteries = []
+    for name, device_id in DEVICE_IDS.items():
+        caps = devices[device_id]
+        batteries.append(
+            BatteryState(
+                name,
+                caps.get('measure_battery'),
+                caps.get('measure_power_ongrid'),
+                caps.get('measure_power_offgrid'),
+                caps.get('measure_temperature'),
+                caps.get('last_message_received'),
+            )
+        )
+    meter = devices[METER]
+    solar = (devices[SOLAR_GARAGE].get('measure_power') or 0) + (devices[SOLAR_HOUSE].get(SOLAR_HOUSE_CAPABILITY) or 0)
+    previous = store.get('laadplan_actie', {})
     return PlanInput(
-        nu=ms(inv['nu']), config=cfg, prijzen=prijzen, voorspelling=voorspelling, instraling=instraling,
-        accu_log=glob.get('accu_log') or [], lp_log=glob.get('lp_log') or [], accus=accus,
-        net_w=p1.get('measure_power'), fasen_a=[p1.get('measure_current.' + f) for f in ('l1', 'l2', 'l3')],
-        pv_w=pv, vorige_opdrachten={k: v for k, v in vorige.items() if v})
+        now_ms=parse_iso(inv['nu']),
+        config=PlannerConfig().with_overrides(store.get('lp_config')),
+        prices=frank_prices(api),
+        price_forecast=price_forecast(api),
+        irradiance=irradiance(api),
+        history=store.get('accu_log') or [],
+        solar_log=store.get('lp_log') or [],
+        batteries=batteries,
+        grid_w=meter.get('measure_power'),
+        phase_currents_a=[meter.get(f'measure_current.{phase}') for phase in ('l1', 'l2', 'l3')],
+        solar_w=solar,
+        previous_actions={name: previous[i] for name, i in DEVICE_IDS.items() if previous.get(i)},
+    )
 
 
-def als_kaarten(opdrachten, seconden=960):
-    """Planner commands -> the cards of the reference script (passive power: negative = charging)."""
-    uit = []
-    for o in opdrachten:
-        id_ = IDS[o.naam]
-        if o.actie == 'AUTO':
-            uit.append({'id': id_ + ':marstek_auto_mode', 'args': {}})
+def as_cards(commands: list[Command], seconds: int = 960) -> list[dict[str, Any]]:
+    """Planner commands -> cards of the reference script (passive power: negative = charging)."""
+    cards = []
+    for c in commands:
+        device_id = DEVICE_IDS[c.battery]
+        if c.action == 'AUTO':
+            cards.append({'id': f'{device_id}:marstek_auto_mode', 'args': {}})
         else:
-            p = {'LADEN': -o.vermogen_w, 'ONTLADEN': o.vermogen_w, 'VASTHOUDEN': 0}[o.actie]
-            uit.append({'id': id_ + ':marstek_passive_mode', 'args': {'power': p, 'seconds': seconden}})
-    return uit
+            power = {'LADEN': -c.power_w, 'ONTLADEN': c.power_w, 'VASTHOUDEN': 0}[c.action]
+            cards.append({'id': f'{device_id}:marstek_passive_mode', 'args': {'power': power, 'seconds': seconds}})
+    return cards
 
 
-def js_kaarten(fx):
-    return [k for k in fx['uitvoer']['opdrachten'] if 'marstek' in k['id']]
+def js_cards(fixture: dict[str, Any]) -> list[dict[str, Any]]:
+    return [card for card in fixture['uitvoer']['opdrachten'] if 'marstek' in card['id']]
 
 
-def vergelijk(fx, res):
-    """Numbers per test case: how well the Python plan matches the JavaScript plan."""
-    js, py = fx['uitvoer']['plan']['regels'], res.regels
-    n = min(len(js), len(py))
-    gelijk = sum(1 for a, b in zip(js, py) if a[1] == b[1])
-    eerste4 = min(16, n)
-    gelijk4 = sum(1 for a, b in zip(js[:eerste4], py[:eerste4]) if a[1] == b[1])
-    max_prijs = max((abs(a[4] - b[4]) / a[4] for a, b in zip(js, py) if a[4]), default=0)
-    max_soc = max((abs(a[3] - b[3]) for a, b in zip(js, py)), default=0)
-    return {'regels_js': len(js), 'regels_py': len(py), 'gelijk_pct': 100 * gelijk / max(1, len(js)),
-            'eerste4u': f'{gelijk4}/{eerste4}', 'eerste4u_ok': gelijk4 == eerste4,
-            'prijs_max_afwijking_pct': 100 * max_prijs, 'soc_max_afwijking_punt': max_soc,
-            'opdrachten_gelijk': als_kaarten(res.opdrachten) == js_kaarten(fx)}
+def compare(fixture: dict[str, Any], result: PlanResult) -> dict[str, Any]:
+    """How well the Python plan matches the JavaScript plan of one test case."""
+    js, py = fixture['uitvoer']['plan']['regels'], result.rows
+    pairs = list(zip(js, py, strict=False))
+    first = pairs[:FIRST_HOURS]
+    return {
+        'quarters': f'{len(py)}/{len(js)}',
+        'same_pct': 100 * sum(a[1] == b[1] for a, b in pairs) / max(1, len(js)),
+        'first_hours': f'{sum(a[1] == b[1] for a, b in first)}/{len(first)}',
+        'max_price_deviation_pct': 100 * max((abs(a[4] - b[4]) / a[4] for a, b in pairs if a[4]), default=0),
+        'max_soc_deviation': max((abs(a[3] - b[3]) for a, b in pairs), default=0),
+        'same_commands': as_cards(result.commands) == js_cards(fixture),
+    }

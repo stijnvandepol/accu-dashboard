@@ -6,6 +6,7 @@ services:
     image: ghcr.io/stijnvandepol/laadplanner:latest
     container_name: laadplanner
     restart: unless-stopped
+    init: true             # stops cleanly and quickly
     environment:
       DASHBOARD_TOKEN: ${DASHBOARD_TOKEN}
       DASHBOARD_LAT: ${DASHBOARD_LAT:-52.1}

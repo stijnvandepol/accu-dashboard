@@ -1,1 +1,6 @@
-"""Laadplanner: plans charging of home batteries. Pure core in kern.py, no network or database."""
+"""Laadplanner: plans charging and discharging of home batteries.
+
+The core (core.py) is a pure function without network or database; sources.py fetches prices and weather,
+shadow.py compares the planner with the Homey script, config.py holds the household profile."""
+
+__version__ = '0.2.0'

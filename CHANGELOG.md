@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-09
+
+### Added
+- Planner in Python (`app/planner/`), a port of the Homey script `Laadplanner.js`. It decides the same on all ten
+  reference cases (100% equal actions, prices, battery levels and commands).
+- Shadow mode: on every ingest the container makes its own plan with its own prices and weather, and the dashboard
+  (Model tab) shows how often it agrees with Homey. It controls nothing. Turn off with `DASHBOARD_SCHADUW=0`.
+- Household profile stored in the database; the reference household is the first profile.
+- CI on pull requests: lint, tests and a Docker build. Actions pinned to commit hashes; Dependabot.
+- MIT license, contributing guide, security policy, issue and pull request templates.
+
+### Changed
+- Project renamed to Laadplanner; the image is now `ghcr.io/stijnvandepol/laadplanner`.
+- Homey device ids in examples and test cases replaced by neutral ids.
+- Database connections are closed after use.
+
+## [0.1.0] - 2026-12-09
+
+### Added
+- Dashboard for the Homey charge planner: plan for 72 hours, predicted against actual per day, week view and model.
