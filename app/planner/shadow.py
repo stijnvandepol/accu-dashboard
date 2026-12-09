@@ -132,8 +132,8 @@ def input_from_packet(
     return PlanInput(
         now_ms=now,
         config=cfg.with_overrides(packet.get('config')),
-        prices=sources.frank_prices(now, cfg, cache),
-        price_forecast=sources.price_forecast(now, cache),
+        prices=sources.prices(now, cfg, cache),
+        price_forecast=sources.forecast(now, cfg, cache),
         irradiance=sources.irradiance(now, cfg, cache),
         history=history,
         solar_log=solar_log,

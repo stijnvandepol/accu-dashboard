@@ -315,8 +315,8 @@ def weekcontrole(nu_ms=None, handmatig=False):
             homey = control.homey_owns_learning(con, kv_lees, nu_ms)
             stuurt = sturing_staat(con)['stuurt']
             profiel, model = kv_lees(con, 'profiel')[0] or {}, kv_lees(con, 'model')[0] or {}
-            prijzen = kv_lees(con, 'source_prices')[0] or {}
-            voorspelling = kv_lees(con, 'source_forecast')[0]
+            voorspelling = kv_lees(con, 'source_forecast')[0] if cfg.price_source != sources.SOURCE_FIXED else None
+        prijzen = sources.price_records(nu_ms, cfg, shadow.DbCache(db, kv_lees, kv_zet))
         if homey:
             if handmatig:
                 raise control.BadRequest('het Homey-script doet de weekcontrole nog zelf')
@@ -482,6 +482,7 @@ def api_instellingen():
     return {
         'profiel': settings.profile_view(profiel),
         'velden': {'getallen': veld(settings.PROFILE_NUMBERS), 'vinkjes': settings.PROFILE_FLAGS,
+                   'keuzes': {k: {'label': v[0], 'opties': v[1]} for k, v in settings.PROFILE_CHOICES.items()},
                    'accu': veld(settings.BATTERY_NUMBERS), 'max_accus': settings.MAX_BATTERIES},
         'instellingen': [{'naam': t.key, 'waarde': waarden[t.key], 'standaard': t.default, 'min': t.low, 'max': t.high}
                          for t in settings.TUNABLES],

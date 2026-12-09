@@ -1,7 +1,7 @@
 {
   "laadplanner_export": 1,
   "naam": "Eenvoudig huis",
-  "beschrijving": "Een thuisaccu van 5 kWh, panelen op het zuiden, 3x25 A. Slaat alleen zonoverschot op en laadt niet van het net; geschikt bij een vast contract.",
+  "beschrijving": "Een thuisaccu van 5 kWh, panelen op het zuiden, 3x25 A, vast contract (0,27 euro per kWh). Slaat alleen zonoverschot op en laadt niet van het net.",
   "profiel": {
     "timezone": "Europe/Amsterdam",
     "net_metering_until": "2027-01-01T00:00:00+01:00",
@@ -21,8 +21,14 @@
     "soc_max_pct": 100,
     "vat": 0.21,
     "feed_in_markup": 0.0182,
+    "price_markup": 0.02,
+    "price_energy_tax": 0.11,
+    "fixed_price": 0.27,
+    "fixed_feed_in": 0.05,
     "allow_selling": false,
-    "solar_per_quarter": false
+    "solar_per_quarter": false,
+    "heating_advice": false,
+    "price_source": "vast"
   },
   "instellingen": {
     "LAAG_W": 250,

@@ -32,6 +32,16 @@ cd app
 DASHBOARD_TOKEN=dev DASHBOARD_DB=./dev.db python server.py   # http://localhost:8080
 ```
 
+### A new battery or price source
+
+- **Battery**: add an entry to `DRIVERS` in `homey/Accu-Uitvoerder.js` with `maxW`, `read(caps)` (state of charge,
+  power with + = charging, and what else the app knows; `null` for the rest), `auto(id)` and `power(id, w)`
+  (+ = charging, 0 = hold). Take card ids and the sign from the app's source or documentation, add a test in
+  `tests/homey/test_uitvoerder.js`, and say in the comment whether it ran on a real device.
+- **Price source**: add a function to `_DAY_SOURCES` in `app/planner/sources.py` that returns the quarters of one
+  local day as `{'from', 'marketPrice'}` (excl. VAT), plus a name in `PRICE_SOURCES`. Save a real answer under
+  `tests/fixtures/sources/` and test against it, including the days the clock changes.
+
 ### The planner
 
 `app/planner/core.py` is a pure function: `make_plan(PlanInput) -> PlanResult`. No network, database or clock in

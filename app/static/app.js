@@ -363,7 +363,7 @@
     ]);
     const lijst = d.differences || [];
     // bronnen die nu niet bereikbaar zijn (prijzen, voorspelling, zon): de container plant dan met oude gegevens
-    const NAMEN = { frank: 'prijzen (Frank Energie)', epexpredictor: 'prijsvoorspelling', 'open-meteo': 'zonvoorspelling' };
+    const NAMEN = { frank: 'prijzen (Frank Energie)', energyzero: 'prijzen (EnergyZero)', epexpredictor: 'prijsvoorspelling', 'open-meteo': 'zonvoorspelling' };
     const storingen = Object.entries(d.sources || {}).filter(([, b]) => b.failures).map(([naam, b]) =>
       (NAMEN[naam] || naam) + ' niet bereikbaar' + (b.ok_at ? ', laatst gelukt ' + G.fDag.format(new Date(b.ok_at)) + ' ' + fTijd.format(new Date(b.ok_at)) : ''));
     $('schaduw-uitleg').textContent = (storingen.length ? 'Let op: ' + storingen.join('; ') + '. ' : '') +
@@ -415,6 +415,7 @@
     $('inst-profiel').replaceChildren(
       ...Object.keys(v.getallen).map(k => el('label', {}, v.getallen[k].label, getalVeld(k, p[k], v.getallen[k].min, v.getallen[k].max))),
       el('label', {}, 'Salderen eindigt op', el('input', { type: 'date', name: 'net_metering_until', value: p.net_metering_until.slice(0, 10), required: true })),
+      ...Object.keys(v.keuzes).map(k => el('label', {}, v.keuzes[k].label, el('select', { name: k }, ...Object.keys(v.keuzes[k].opties).map(o => el('option', { value: o, textContent: v.keuzes[k].opties[o], selected: p[k] === o }))))),
       ...Object.keys(v.vinkjes).map(k => el('label', { className: 'vinkje' }, el('input', { type: 'checkbox', name: k, checked: !!p[k] }), v.vinkjes[k])));
     $('inst-planner').replaceChildren(
       el('thead', {}, el('tr', {}, ...['Instelling', 'Waarde', 'Standaard', 'Bereik', 'Betekenis'].map(t => el('th', { textContent: t })))),
@@ -453,6 +454,7 @@
     const profiel = { net_metering_until: e.target.elements.net_metering_until.value + 'T00:00:00' };
     for (const k of Object.keys(instStand.velden.getallen)) profiel[k] = getal(e.target.elements[k]);
     for (const k of Object.keys(instStand.velden.vinkjes)) profiel[k] = e.target.elements[k].checked;
+    for (const k of Object.keys(instStand.velden.keuzes)) profiel[k] = e.target.elements[k].value;
     profiel.batteries = [...document.querySelectorAll('#inst-accus tr.accu')].map(rij => {
       const b = { name: rij.querySelector('[name=name]').value.trim(), controlled: rij.querySelector('[name=controlled]').checked };
       for (const k of Object.keys(instStand.velden.accu)) b[k] = getal(rij.querySelector('[name=' + k + ']'));

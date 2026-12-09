@@ -15,8 +15,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from . import advice, sources
 from . import score as score_log
-from . import sources
 from .config import PlannerConfig
 from .core import AUTO, BatteryState, PlanError, PlanInput, PlanResult, make_plan
 from .shadow import Connect, DbCache, KvRead, KvWrite, _history, load_config
@@ -165,8 +165,8 @@ def _plan_input(
     return PlanInput(
         now_ms=now,
         config=cfg,
-        prices=sources.frank_prices(now, cfg, cache, fetch=False),
-        price_forecast=sources.price_forecast(now, cache, fetch=False),
+        prices=sources.prices(now, cfg, cache, fetch=False),
+        price_forecast=sources.forecast(now, cfg, cache, fetch=False),
         irradiance=sources.irradiance(now, cfg, cache, fetch=False),
         history=history,
         solar_log=solar_log,
@@ -217,7 +217,7 @@ def _response(now: int, cfg: PlannerConfig, strategy: str, result: PlanResult) -
             for c in result.commands
         ],
         'plan': plan,
-        'adviezen': [],
+        'adviezen': advice.preheat(plan, now // QUARTER_MS * QUARTER_MS) if cfg.heating_advice else [],
         'waarschuwingen': result.warnings,
     }
 

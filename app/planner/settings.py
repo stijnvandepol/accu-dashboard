@@ -13,6 +13,7 @@ from typing import Any
 
 from .config import TUNABLES, BatteryConfig, PlannerConfig, from_dict, to_dict
 from .shadow import KvRead, KvWrite
+from .sources import PRICE_SOURCES
 from .timeutil import format_minute, get_tz
 
 CONFIG_KEY = 'config'
@@ -72,11 +73,19 @@ PROFILE_NUMBERS: dict[str, tuple[float, float, str]] = {
     'hardware_min_pct': (0, 50, 'Ondergrens die de accu zelf bewaakt (%)'),
     'soc_max_pct': (50, 100, 'Laden tot (%)'),
     'vat': (0, 0.3, 'Btw (0,21 = 21%)'),
-    'feed_in_markup': (0, 0.2, 'Opslag van de leverancier per kWh (EUR)'),
+    'feed_in_markup': (0, 0.2, 'Opslag op teruglevering na salderen, per kWh (EUR)'),
+    'price_markup': (0, 0.2, 'Day-ahead: inkoopopslag per kWh incl. btw (EUR)'),
+    'price_energy_tax': (0, 0.3, 'Day-ahead: energiebelasting per kWh incl. btw (EUR; 0,11 in 2026)'),
+    'fixed_price': (0.01, 1, 'Vast tarief: prijs per kWh, alles inbegrepen (EUR)'),
+    'fixed_feed_in': (0, 1, 'Vast tarief: vergoeding per teruggeleverde kWh na salderen (EUR)'),
 }
 PROFILE_FLAGS: dict[str, str] = {
     'allow_selling': 'Ontladen naar het net toestaan (verkopen)',
     'solar_per_quarter': 'Zonvoorspelling vloeiend per kwartier',
+    'heating_advice': 'Advies voor voorverwarmen meesturen (airco of warmtepomp)',
+}
+PROFILE_CHOICES: dict[str, tuple[str, dict[str, str]]] = {
+    'price_source': ('Prijsbron', PRICE_SOURCES),
 }
 BATTERY_NUMBERS: dict[str, tuple[float, float, str]] = {
     'min_pct': (0, 90, 'Reserve (%)'),
@@ -122,6 +131,11 @@ def checked_profile(current: PlannerConfig, changes: dict[str, Any]) -> PlannerC
         if key in changes:
             if not isinstance(changes[key], bool):
                 raise Invalid(f'{label}: ja of nee')
+            values[key] = changes[key]
+    for key, (label, options) in PROFILE_CHOICES.items():
+        if key in changes:
+            if changes[key] not in options:
+                raise Invalid(f'{label}: kies uit {", ".join(options)}')
             values[key] = changes[key]
     if 'timezone' in changes:
         try:
@@ -196,7 +210,7 @@ def checked_tunables(values: Any) -> dict[str, float]:
 # ---------------------------------------------------------------------------
 def _profile_export(profile: PlannerConfig) -> dict[str, Any]:
     """The editable part of the profile: what the settings screen shows and an export holds."""
-    editable = ('timezone', 'net_metering_until', 'batteries', *PROFILE_NUMBERS, *PROFILE_FLAGS)
+    editable = ('timezone', 'net_metering_until', 'batteries', *PROFILE_NUMBERS, *PROFILE_FLAGS, *PROFILE_CHOICES)
     data = to_dict(profile)
     return {key: data[key] for key in editable}
 

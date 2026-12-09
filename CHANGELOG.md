@@ -5,6 +5,21 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
+### Added
+- Price sources behind one function: Frank Energie (unchanged, default), day-ahead prices through EnergyZero with
+  your own markup and energy tax, and a fixed tariff. Chosen on the tab *Instellingen*.
+- Advice for preheating in the answer to the link (`adviezen`), off by default; the link keeps valid advice in the
+  HomeyScript variable `laadplan_adviezen`.
+- Homey link 1.2: a second battery driver, `homey_target_power`, for batteries with Homey's standard `target_power`
+  (not tested on a device), and `maxW` per battery.
+- `docs/homey-app.md`: research into a real Homey app as the link.
+- README: what is supported, and how to add a battery or a price source.
+
+### Changed
+- The example profile `eenvoudig-huis` uses the fixed tariff.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added
