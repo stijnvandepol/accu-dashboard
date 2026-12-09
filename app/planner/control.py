@@ -155,6 +155,13 @@ def _plan_input(
 ) -> PlanInput:
     meter = measurement.get('meter') or {}
     batteries = [b for b in measurement['accus'] if isinstance(b, dict) and isinstance(b.get('naam'), str)]
+    planned = {b.name for b in cfg.batteries if b.controlled}
+    measured = {b['naam'] for b in batteries}
+    if not planned & measured:  # names in the settings differ from those in the link
+        raise PlanError(
+            f'geen accu uit de instellingen ({", ".join(sorted(planned))}) zit in de meting '
+            f'({", ".join(sorted(measured)) or "leeg"}); maak de namen gelijk'
+        )
     return PlanInput(
         now_ms=now,
         config=cfg,

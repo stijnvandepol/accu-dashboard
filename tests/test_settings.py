@@ -43,7 +43,9 @@ class Checks(unittest.TestCase):
             settings.checked_profile(PlannerConfig(), {'batteries': both}).log_batteries, ('accu-1', 'accu-2')
         )
         only_second = settings.checked_profile(PlannerConfig(), {'batteries': both[:1]})
-        self.assertEqual(only_second.log_batteries, ('accu-2', ''))
+        self.assertEqual(only_second.log_batteries, ('', 'accu-2'))  # not moved onto accu-1's history
+        renamed = settings.checked_profile(PlannerConfig(), {'batteries': [both[0], both[1] | {'name': 'thuis'}]})
+        self.assertEqual(renamed.log_batteries, ('thuis', 'accu-2'))
 
     def test_invalid_changes_are_refused(self):
         battery = {'name': 'accu-1', 'min_pct': 12, 'capacity_kwh': 5, 'max_w': 2500}
@@ -111,6 +113,30 @@ class Api(ServerCase):
         self.assertEqual(d['profiel']['main_fuse_a'], 35)  # neither half of the refused saves was kept
         self.assertEqual(next(t['waarde'] for t in d['instellingen'] if t['naam'] == 'SLIJTAGE'), 0.02)
         self.assertEqual(self.post({})[0], 400)
+
+    def test_hand_set_values_survive_the_old_script(self):
+        """The old Homey script delivers only its own settings every quarter; the rest must stay."""
+        self.post({'instellingen': {'TERUGLEVERKOSTEN': 0.12, 'SLIJTAGE': 0.03}})
+        server.verwerk({'config': {}})
+        server.verwerk({'config': {'SLIJTAGE': 0.025}})
+        values = {t['naam']: t['waarde'] for t in self.call('GET', '/api/instellingen')[1]['instellingen']}
+        self.assertEqual((values['TERUGLEVERKOSTEN'], values['SLIJTAGE']), (0.12, 0.025))  # Homey wins on its own
+
+    def test_profile_that_matches_no_measured_battery(self):
+        """Names that differ from the link's give a clear 'no plan', never a crash."""
+        fixture = fa.load('winter_avondpiek_middag')
+        self.prepare(fixture)
+        battery = {'name': 'anders', 'min_pct': 12, 'capacity_kwh': 5, 'max_w': 2500}
+        self.assertEqual(self.post({'profiel': {'batteries': [battery]}})[0], 200)
+        now = fa.parse_iso(fixture['invoer']['nu'])
+        with (
+            offline(),
+            mock.patch.object(control, '_now_ms', return_value=now),
+            mock.patch.object(sources.log, 'warning'),
+            self.assertRaises(control.NoPlan) as caught,
+        ):
+            server.api_stap(step_request(fixture))
+        self.assertIn('anders', str(caught.exception))
 
     def test_needs_the_password_and_the_page(self):
         body = {'profiel': {'main_fuse_a': 35}}
