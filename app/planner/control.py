@@ -107,7 +107,13 @@ def read_state(con: Any, kv_read: KvRead, now: int | None = None) -> dict[str, A
     return {
         'strategie': strategy if strategy in STRATEGIES else STRATEGY_SAVINGS,
         'override': _valid_override(kv_read(con, 'override')[0], _now_ms() if now is None else now),
+        'sturen': _steer_flag(kv_read(con, 'steer')[0]),
     }
+
+
+def _steer_flag(value: Any) -> bool | None:
+    """True or False when the dashboard decided whether the link may command; None = the script's own LIVE."""
+    return value if isinstance(value, bool) else None
 
 
 def set_state(con: Any, kv_read: KvRead, kv_write: KvWrite, change: dict, source: str) -> dict[str, Any]:
@@ -127,6 +133,10 @@ def set_state(con: Any, kv_read: KvRead, kv_write: KvWrite, change: dict, source
                     f'override klopt niet: actie uit {", ".join(OVERRIDE_ACTIONS)} en een eindtijd in de toekomst'
                 )
         kv_write(con, 'override', override)
+    if 'sturen' in change:
+        if change['sturen'] is not None and not isinstance(change['sturen'], bool):
+            raise BadRequest('sturen moet true, false of null zijn')
+        kv_write(con, 'steer', change['sturen'])
     kv_write(con, 'control_pending', True)
     return read_state(con, kv_read, now)
 
@@ -351,6 +361,8 @@ def step(
         _keep_score(connect, kv_read, kv_write, now, quarter, cfg, measurement, result, plan_input)
     link = str(request.get('koppeling') or 'onbekende koppeling')[:40]
     answer = _response(now, cfg, strategy, result) | {'override': override}
+    if state['sturen'] is not None:  # additive field: a script that does not know it keeps its own LIVE
+        answer['sturen'] = state['sturen']
     return answer, _storage_packet(now, quarter, request, cfg, result, link)
 
 

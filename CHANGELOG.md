@@ -6,6 +6,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- The token for the Homey link is generated at the first start and kept in the database; `DASHBOARD_TOKEN` stays an
+  override. `GET /api/v1/script` hands out `homey/Accu-Uitvoerder.js` with the address and the token filled in, and
+  `GET /api/v1/koppeling` returns them for the dashboard; both need `DASHBOARD_WACHTWOORD`. `DASHBOARD_URL` sets the
+  address when the browser's one is not the one Homey should use. The image now contains the script.
+- Protocol v1, additive: the answer can carry `sturen: true|false`, set from the dashboard (`POST /api/instellingen`
+  is untouched; use `POST /api/sturing` with `{"sturen": false}`). A script that sees `false` runs as a trial,
+  a missing field leaves the script's own `LIVE` in charge, so old script and container pairs keep working.
 - Tab *Status*: a checklist of what runs (container, password, token, script last seen, who is in control, profile,
   meter, each battery, each data source), each problem with a plain sentence on what to do. `GET /api/status`.
 - The dashboard speaks Dutch and English. The language follows the browser and can be switched in the header; the

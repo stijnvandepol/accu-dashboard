@@ -33,6 +33,7 @@
 const CONTAINER_URL = '';            // e.g. 'http://192.168.1.20:8095'; empty = always fall back (AUTO)
 const CONTAINER_TOKEN = '';          // same as DASHBOARD_TOKEN in the .env of the container
 const LIVE = false;                  // false = trial: ask and check, but command nothing and change no variables
+let live = LIVE;                      // the container can also ask for a trial run (answer.sturen === false)
 
 // Logical names (as in the household profile of the container) -> Homey devices.
 const METER = { id: 'homey-id-p1' };
@@ -123,7 +124,7 @@ async function setCap(id, capability, value) {
 const hasMode = b => Object.prototype.hasOwnProperty.call(b.caps || {}, 'target_power_mode');
 // Record an error or warning and post it on the Homey timeline (the same text at most once per 6 hours).
 const report = text => {
-  if (!LIVE) { console.log('Melding (proef, niet geplaatst): ' + text); return; }
+  if (!live) { console.log('Melding (proef, niet geplaatst): ' + text); return; }
   global.set('laadplan_fout', new Date().toISOString() + ' ' + text);
   let reported = global.get('laadplan_melding');
   if (!reported || typeof reported !== 'object') reported = {};
@@ -140,9 +141,9 @@ const argument = String((typeof args !== 'undefined' && args[0]) || '').trim().s
 const mode = argument[0] === 'status' || argument[0] === 'override' ? 'status' : 'step';
 if (argument[0] === 'override') {
   const minutes = Math.min(Number(argument[2]), 24 * 60);   // an override lasts a day at most
-  if (argument[1] === 'uit') { if (LIVE) global.set('laadplan_override', null); }
+  if (argument[1] === 'uit') { if (live) global.set('laadplan_override', null); }
   else if (OVERRIDE_ACTIONS.includes(argument[1]) && minutes > 0) {
-    if (LIVE) global.set('laadplan_override', { actie: argument[1], tot: new Date(now.getTime() + minutes * 60000).toISOString() });
+    if (live) global.set('laadplan_override', { actie: argument[1], tot: new Date(now.getTime() + minutes * 60000).toISOString() });
   } else return 'Onbekende override, gebruik bijvoorbeeld: override LADEN 120, of: override uit';
 }
 // the override set from Homey, as long as it lasts
@@ -200,7 +201,7 @@ if (mode === 'status') {
     if (now.getMinutes() < 15) request.historie = { accu_log: global.get('accu_log') || [] };   // once an hour, to recover after an outage
     answer = await post('/api/v1/stap', request);
     if (!validAnswer(answer)) throw new Error('onverwacht antwoord');
-    if (LIVE) global.set('uitvoerder_cache', { t: now.getTime(), antwoord: answer });
+    if (live) global.set('uitvoerder_cache', { t: now.getTime(), antwoord: answer });
   } catch (e) {
     console.log('Container niet gebruikt: ' + e.message);
     answer = null;
@@ -226,9 +227,10 @@ if (!answer) {
 
 // ---------- 3. check and 4. execute ----------
 // expected demand of the house this quarter (W, + = demand), as the plan has it; without a plan the meter
+if (answer.sturen === false && live) { live = false; source += ' (proef: dashboard staat op niet sturen)'; }
 const planRow = Array.isArray(answer.plan) ? answer.plan.find(x => x[0] === quarter) : null;
 const demandW = planRow && typeof planRow[5] === 'number' ? planRow[5] : (netW || 0);
-const run = LIVE ? (f => f()) : (async () => {});   // trial: no flow cards
+const run = live ? (f => f()) : (async () => {});   // trial: no flow cards
 const maxCurrent = Math.max(...phases.map(x => Math.abs(x || 0)));
 const done = [];
 // every battery on its own: a failure of one does not stop the other
@@ -269,18 +271,18 @@ await Promise.all(BATTERIES.map(async b => {
     report(b.name + ' aansturen mislukt: ' + e.message);
   }
 }));
-if (LIVE) global.set('laadplan_actie', previous);
+if (live) global.set('laadplan_actie', previous);
 
 // keep the plan in the old shape, so the Klimaat-Regelaar can still read it
-if (LIVE && Array.isArray(answer.plan)) {
+if (live && Array.isArray(answer.plan)) {
   global.set('laadplan', { gemaakt: answer.gemaakt || now.toISOString(), live: true, actie: (answer.plan.find(x => x[0] === quarter) || [])[1] || null, regels: answer.plan, bron: source });
 }
 
 // advice for other consumers: only what is still valid, so a stored answer never leaves old advice behind
 const advice = (Array.isArray(answer.adviezen) ? answer.adviezen : [])
   .filter(a => a && typeof a.soort === 'string' && new Date(a.tot).getTime() > now.getTime());
-if (LIVE && mode !== 'status') global.set('laadplan_adviezen', advice);
+if (live && mode !== 'status') global.set('laadplan_adviezen', advice);
 
-const summary = 'Uitvoerder ' + quarter + ' UTC | ' + (LIVE ? 'LIVE' : 'PROEF, niets aangestuurd') + ' | ' + source + ' | ' + done.join(', ');
+const summary = 'Uitvoerder ' + quarter + ' UTC | ' + (live ? 'LIVE' : 'PROEF, niets aangestuurd') + ' | ' + source + ' | ' + done.join(', ');
 console.log(summary);
 return summary;

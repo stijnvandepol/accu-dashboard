@@ -170,9 +170,9 @@ def api_sturing():
 
 def api_sturing_zet(p):
     """Strategie of handmatige override vanuit het dashboard."""
-    wijziging = {k: p[k] for k in ('strategie', 'override') if k in p}
+    wijziging = {k: p[k] for k in ('strategie', 'override', 'sturen') if k in p}
     if not wijziging:
-        raise control.BadRequest('geef strategie of override')
+        raise control.BadRequest('geef strategie, override of sturen')
     with db() as con:
         control.set_state(con, kv_lees, kv_zet, wijziging, 'dashboard')
         staat = sturing_staat(con)

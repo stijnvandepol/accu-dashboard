@@ -100,7 +100,9 @@ class ServerCase(unittest.TestCase):
         with storage.db() as con:
             for table in ('kwartier', 'voorspelling', 'shadow'):
                 con.execute(f'DELETE FROM {table}')
-            con.execute("DELETE FROM kv WHERE k LIKE 'source_%' OR k IN ('plan', 'status', 'config', 'strategy')")
+            con.execute(
+                "DELETE FROM kv WHERE k LIKE 'source_%' OR k IN ('plan', 'status', 'config', 'strategy', 'steer')"
+            )
         ingest.verwerk(
             {
                 'historie': {'accu_log': store.get('accu_log') or [], 'lp_log': store.get('lp_log') or []},
@@ -224,6 +226,23 @@ class Step(ServerCase):
         _, answer = self.post(step_request(fixture), fa.parse_iso(fixture['invoer']['nu']))
         self.assertEqual({o['actie'] for o in answer['opdrachten']}, {'AUTO'})
         self.assertEqual(answer['strategie'], 'nul_op_de_meter')
+
+    def test_steer_flag_is_only_in_the_answer_when_the_dashboard_set_it(self):
+        fixture = fa.load('winter_avondpiek_middag')
+        self.prepare(fixture)
+        now = fa.parse_iso(fixture['invoer']['nu'])
+        _, answer = self.post(step_request(fixture), now)
+        self.assertNotIn('sturen', answer)  # an old link keeps its own LIVE
+        with storage.db() as con:
+            control.set_state(con, storage.kv_lees, storage.kv_zet, {'sturen': False}, 'dashboard')
+        _, answer = self.post(step_request(fixture), now)
+        self.assertIs(answer['sturen'], False)
+        with storage.db() as con:
+            control.set_state(con, storage.kv_lees, storage.kv_zet, {'sturen': None}, 'dashboard')
+            with self.assertRaises(control.BadRequest):
+                control.set_state(con, storage.kv_lees, storage.kv_zet, {'sturen': 'ja'}, 'dashboard')
+        _, answer = self.post(step_request(fixture), now)
+        self.assertNotIn('sturen', answer)
 
     def test_no_prices_gives_an_error_code(self):
         fixture = fa.load('winter_avondpiek_middag')

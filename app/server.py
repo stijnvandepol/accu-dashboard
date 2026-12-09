@@ -17,12 +17,14 @@ from api import (
     api_health,
     api_instellingen,
     api_instellingen_zet,
+    api_koppeling,
     api_model,
     api_nu,
     api_schaduw,
     api_status_lijst,
     api_week,
     api_weekcontrole,
+    homey_script,
 )
 from ingest import api_stap, api_status, api_sturing, api_sturing_zet, schaduw_plannen, verwerk, week_lus
 from planner import __version__, control, settings
@@ -122,6 +124,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_schaduw())
             if u.path == '/health':
                 return self.stuur(200, api_health())
+            if u.path in ('/api/v1/script', '/api/v1/koppeling'):
+                if not conf.WACHTWOORD:     # the token is in it: only behind the password
+                    return self.fout(403, 'stel DASHBOARD_WACHTWOORD in om het script te kunnen ophalen')
+                host = self.headers.get('Host')
+                if u.path == '/api/v1/koppeling':
+                    return self.stuur(200, api_koppeling(host))
+                return self.stuur(200, homey_script(host), 'text/javascript; charset=utf-8')
         except control.BadRequest as e:
             return self.fout(400, str(e))
         except Exception:  # noqa: BLE001
@@ -208,8 +217,6 @@ if __name__ == '__main__':
                         format='%(asctime)s %(levelname)-7s %(name)s: %(message)s')
     if not conf.WACHTWOORD:
         log.info('DASHBOARD_WACHTWOORD is leeg: het dashboard is zonder wachtwoord te lezen')
-    if not conf.TOKEN:
-        log.warning('DASHBOARD_TOKEN is leeg, Homey kan dan niets aanleveren')
     init_db()
     threading.Thread(target=week_lus, daemon=True, name='weekcontrole').start()
     bron = f'met Claude ({conf.CLAUDE_MODEL})' if conf.CLAUDE_API_KEY else 'eigen berekening (geen CLAUDE_API_KEY)'

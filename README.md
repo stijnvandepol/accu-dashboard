@@ -76,7 +76,8 @@ Your data lives in `./data`; include that folder in your backups.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DASHBOARD_TOKEN` | *(required)* | Shared secret; Homey sends it with every packet. |
+| `DASHBOARD_TOKEN` | *(generated)* | Shared secret that Homey sends with every packet. Empty: generated at the first start and kept in the database; set it to override. |
+| `DASHBOARD_URL` | *(from the browser)* | The address Homey uses to reach the container, put in the generated script. |
 | `DASHBOARD_WACHTWOORD` | *(empty)* | Password for the dashboard; the browser asks for it (any user name). Empty = no password. |
 | `CLAUDE_API_KEY` | *(empty)* | Optional: lets Claude do the weekly review. Empty = the planner's own calculation. |
 | `CLAUDE_MODEL` | `claude-sonnet-5-5` | Model for the weekly review. |
