@@ -121,7 +121,7 @@ week at most. The result is on the **Week** tab, with a log of every change and 
   your own history. That model is only used when it predicts better than the plain hour profile.
 - With a key, Claude judges the figures and proposes the forecast and the settings. Every value is checked against
   the same limits before it is used; if Claude cannot be reached, the own calculation is used. The key is read from
-  the environment only and is never stored or shown. One call a week costs a few cents.
+  the environment only and is never stored or shown. It is one call a week.
 - It runs only while the container is in control. *Nu draaien* on the Week tab runs it by hand (needs the password).
 - The summary is shown in the dashboard; it is not posted on the Homey timeline, because the container never talks
   to Homey.

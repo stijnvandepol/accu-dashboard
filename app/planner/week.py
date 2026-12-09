@@ -464,8 +464,15 @@ def review(
     new_settings, changes = _checked_settings(settings, advice)
     # day factor: expected consumption divided by what the planner itself would calculate for that day
     # (hour profile x VERBRUIK_FACTOR), so the two do not count twice
+    # A day whose forecast is the hour profile itself gets factor 1: the planner then applies VERBRUIK_FACTOR
+    # as usual, instead of having it divided away here.
+    from_profile = {o['dag'] for o, d in zip(own, forecast, strict=True) if o['verbruik'] == d['verbruik']}
+    if consumption and consumption['gebruikt']:
+        from_profile = {day for day in from_profile if (weather.get(day) or {}).get('temp') is None}
     day_factors = {
-        d['dag']: round_to(_clamp(d['verbruik'] / (base * new_settings['VERBRUIK_FACTOR']), *DAY_FACTOR_LIMITS), 2)
+        d['dag']: 1.0
+        if d['dag'] in from_profile
+        else round_to(_clamp(d['verbruik'] / (base * new_settings['VERBRUIK_FACTOR']), *DAY_FACTOR_LIMITS), 2)
         for d in forecast
         if (base := profile_kwh(d['dag'])) and d['verbruik'] is not None
     }

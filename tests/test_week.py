@@ -201,6 +201,23 @@ class Review(unittest.TestCase):
         workday = next(d for d in record['dagen'] if d['weekdag'] == 'di')
         self.assertEqual(workday['verbruik'], round(1.3 * 24, 1))
 
+    def test_profile_days_keep_the_consumption_factor(self):
+        """When the forecast is the hour profile itself, the day factor must not divide VERBRUIK_FACTOR away."""
+        log = score_log()
+        for d in log:
+            log[d] |= {
+                'afn': 1.2 * sum(PROFILE['weekend' if week._is_weekend(d) else 'werkdag']),
+                'pv': 0.0,
+                'ter': 0.0,
+                'acc': 0.0,
+            }
+        record, new_settings = run_python(None, log, {'VERBRUIK_FACTOR': 1.2})
+        self.assertFalse(record['verbruikModel']['gebruikt'])
+        self.assertEqual((new_settings['VERBRUIK_FACTOR'], set(record['dagFactor'].values())), (1.2, {1.0}))
+        advice = json.dumps({'dagen': [{'dag': day(1), 'verbruik': 46.8}]})  # a day Claude forecasts itself does scale
+        record, _ = run_python(advice, log, {'VERBRUIK_FACTOR': 1.2})
+        self.assertEqual(record['dagFactor'][day(1)], round(46.8 / (1.3 * 24 * 1.2), 2))
+
     def test_claude_failure_falls_back_to_the_own_calculation(self):
         own, _ = run_python(None, score_log())
         for failure in (OSError('geen netwerk'), ValueError('kapot')):
@@ -327,6 +344,19 @@ class ScoreLog(ServerCase):
             server.api_stap(request, gemeten=False)
         self.assertEqual(self.stored(), before)
 
+    def test_score_counts_what_was_commanded_and_rollback_keeps_the_days(self):
+        fixture = fa.load('nacht_goedkoop_laden')  # the plan says VASTHOUDEN
+        self.prepare(fixture)
+        with server.db() as con:
+            server.kv_zet(con, 'strategy', 'nul_op_de_meter')
+        self.step(fixture)
+        with server.db() as con:
+            server.kv_zet(con, 'strategy', 'maximale_besparing')
+        ((today, entry),) = self.stored().items()
+        self.assertEqual(entry['act'], {'AUTO': 1})
+        server.verwerk({'score': {'2026-12-01': {'n': 96}}})  # the old script is put back
+        self.assertEqual(set(self.stored()), {'2026-12-01', today})
+
     def test_homey_keeps_its_own_score_while_it_delivers_one(self):
         fixture = fa.load('nacht_goedkoop_laden')
         self.prepare(fixture)
@@ -374,6 +404,7 @@ class WeeklyRun(ServerCase):
         self.assertEqual((config['TERUGLEVERKOSTEN'], config['SLIJTAGE']), (0.12, 0.03))  # other settings are kept
         self.assertEqual(set(config['dagFactor']), {d['dag'] for d in record['dagen']})
         self.assertEqual(server.api_week()['week']['samenvatting'], record['samenvatting'])
+        self.assertEqual(server.api_week()['config_log'], [])  # nothing changed, so nothing is logged
 
     def test_not_while_homey_still_reviews_or_the_container_is_not_in_control(self):
         with server.db() as con:
@@ -398,7 +429,7 @@ class WeeklyRun(ServerCase):
             entry = server.kv_lees(con, settings.LOG_KEY)[0][-1]
             everything = json.dumps([row[0] for row in con.execute('SELECT v FROM kv')])
         self.assertEqual((entry['wie'], entry['waarom']), ('Claude', advice['waarom']))
-        self.assertEqual(entry['wijzigingen']['SLIJTAGE'], {'oud': None, 'nieuw': 0.03})
+        self.assertEqual(entry['wijzigingen'], {'SLIJTAGE': {'oud': 0.02, 'nieuw': 0.03}})
         self.assertNotIn('geheim', everything + json.dumps(server.api_week()))  # the key is stored nowhere
 
 

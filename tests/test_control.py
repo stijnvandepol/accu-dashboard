@@ -386,6 +386,18 @@ class ManualControl(ServerCase):
         self.assertEqual({o['actie'] for o in self.status()['opdrachten']}, {'AUTO'})
         self.dashboard({'strategie': 'maximale_besparing'})
 
+    def test_own_solar_strategy_never_charges_but_an_override_still_does(self):
+        self.fixture = fa.load('winter_avondpiek_middag')  # the plan would charge from the grid here
+        self.prepare(self.fixture)
+        self.now = fa.parse_iso(self.fixture['invoer']['nu'])
+        self.dashboard({'strategie': 'eigen_verbruik_zon'})
+        answer = self.step()
+        self.assertEqual(answer['strategie'], 'eigen_verbruik_zon')
+        self.assertNotIn('LADEN', {row[1] for row in answer['plan']})
+        self.dashboard({'override': {'actie': 'LADEN', 'tot': self.until(60)}})
+        self.assertEqual({o['actie'] for o in self.step()['opdrachten']}, {'LADEN'})
+        self.dashboard({'strategie': 'maximale_besparing', 'override': None})
+
     def test_status_without_a_recent_measurement_waits_for_the_next_step(self):
         self.dashboard({'override': {'actie': 'LADEN', 'tot': self.until(60)}})
         self.assertEqual(self.status(), {'opdrachten': None})
