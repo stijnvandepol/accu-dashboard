@@ -192,7 +192,7 @@ def make_plan(inp: PlanInput) -> PlanResult:
     soc = fleet.average_soc
     solar_log = _append_solar_log(inp.solar_log, quarter_start, inp.grid_w, inp.solar_w or 0, soc)
 
-    irradiance = _Irradiance(inp.irradiance)
+    irradiance = _Irradiance(inp.irradiance, cfg.solar_per_quarter)
     pv_factor, calibration_points = calibrate_solar(solar_log, irradiance, cfg.pv_factor_start)
     solar_now = 0 if (irradiance.available and irradiance.at(inp.now_ms) < DARK_W_M2) else (inp.solar_w or 0)
 
@@ -310,18 +310,29 @@ def _append_solar_log(
 # 3. Solar
 # ---------------------------------------------------------------------------
 class _Irradiance:
-    """Hourly irradiance; the value of an hour applies to all its quarters."""
+    """Hourly irradiance. By default the value of an hour applies to all its quarters; with interpolate
+    a quarter gets a value on the line between the middle of its hour and the middle of the nearest other hour,
+    which follows sunrise and sunset better."""
 
-    def __init__(self, by_hour: dict[int, float]):
+    def __init__(self, by_hour: dict[int, float], interpolate: bool = False):
         self._by_hour = by_hour or {}
+        self._interpolate = interpolate
 
     @property
     def available(self) -> bool:
         return bool(self._by_hour)
 
     def at(self, ms: int) -> float:
-        value = self._by_hour.get(ms // HOUR_MS * HOUR_MS)
-        return 0 if value is None else value
+        hour = ms // HOUR_MS * HOUR_MS
+        value = self._by_hour.get(hour)
+        if value is None:
+            return 0
+        if not self._interpolate:
+            return value
+        quarter_middle = ms // QUARTER_MS * QUARTER_MS + QUARTER_MS // 2
+        offset = (quarter_middle - hour) / HOUR_MS - 0.5  # from the middle of the hour, -0.5 to 0.5
+        neighbour = self._by_hour.get(hour + HOUR_MS if offset > 0 else hour - HOUR_MS)
+        return value if neighbour is None else value + abs(offset) * (neighbour - value)
 
 
 def calibrate_solar(solar_log: Sequence[Sequence], irradiance: _Irradiance, start: float) -> tuple[float, int]:
