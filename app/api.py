@@ -282,6 +282,60 @@ def api_health():
             'sturing': {'laatste_plan': laatste_stap, 'minuten_geleden': minuten_geleden(laatste_stap)},
             'bronnen': bronnen}
 
+def controles(feiten):
+    """De checklist van de Status-tab: een lijst {id, staat, ...} met staat ok, waarschuwing, fout of wacht.
+    De tekst en wat je eraan doet staan in het dashboard (i18n); hier alleen wat er aan de hand is."""
+    uit = [{'id': 'container', 'staat': 'ok', 'versie': feiten['versie']}]
+    uit.append({'id': 'wachtwoord', 'staat': 'ok' if feiten['wachtwoord'] else 'waarschuwing'})
+    uit.append({'id': 'token', 'staat': 'ok' if feiten['token'] else 'fout'})
+    minuten = feiten['ontvangst_min']
+    if minuten is None:
+        uit.append({'id': 'script', 'staat': 'fout'})
+    else:
+        staat = 'fout' if minuten > feiten['oud_min'] else 'ok'
+        uit.append({'id': 'script', 'staat': staat, 'minuten': round(minuten)})
+    geen_sturing = 'wacht' if minuten is None else 'waarschuwing'
+    uit.append({'id': 'sturing', 'staat': 'ok' if feiten['stuurt'] else geen_sturing})
+    uit.append({'id': 'profiel', 'staat': 'ok' if feiten['bevestigd'] else 'waarschuwing'})
+    status = feiten['status'] if isinstance(feiten['status'], dict) else None
+    if status is None:
+        uit.append({'id': 'meter', 'staat': 'wacht'})
+    else:
+        uit.append({'id': 'meter', 'staat': 'ok' if status.get('net_w') is not None else 'waarschuwing'})
+    gemeten = {a['naam']: a for a in (status or {}).get('accus') or [] if isinstance(a, dict)}
+    for naam in feiten['accus']:
+        if naam in gemeten and gemeten[naam].get('soc') is not None:
+            uit.append({'id': 'accu', 'staat': 'ok', 'naam': naam, 'soc': gemeten[naam]['soc']})
+        else:
+            uit.append({'id': 'accu', 'staat': 'wacht' if status is None else 'waarschuwing', 'naam': naam})
+    if feiten['bronnen']:
+        for naam, b in sorted(feiten['bronnen'].items()):
+            fout = bool(b.get('failures'))
+            uit.append({'id': 'bron', 'staat': 'fout' if fout else 'ok', 'naam': naam, 'ok_at': b.get('ok_at'),
+                        'fout': b.get('error') if fout else None})
+    else:
+        uit.append({'id': 'bron', 'staat': 'wacht', 'naam': ''})
+    if feiten['fout']:
+        uit.append({'id': 'fout', 'staat': 'waarschuwing', 'tekst': feiten['fout']})
+    return uit
+
+def api_status_lijst():
+    with db() as con:
+        cfg = settings.read_profile(con, kv_lees)
+        status, _ = kv_lees(con, 'status')
+        fout, _ = kv_lees(con, 'fout')
+        laatste, _ = kv_lees(con, 'laatste_ontvangst')
+        bronnen, _ = kv_lees(con, sources.STATUS_KEY, {})
+        bevestigd = bool(kv_lees(con, 'setup_klaar')[0])
+        stuurt = sturing_staat(con)['stuurt']
+    feiten = {'versie': __version__, 'wachtwoord': bool(conf.WACHTWOORD), 'token': bool(conf.TOKEN),
+              'ontvangst_min': minuten_geleden(laatste), 'oud_min': conf.ONTVANGST_OUD_MIN, 'stuurt': stuurt,
+              'bevestigd': bevestigd, 'status': status, 'accus': [b.name for b in cfg.batteries],
+              'bronnen': bronnen or {}, 'fout': actuele_fout(fout, laatste)}
+    if isinstance(status, dict):
+        feiten['status'] = {**status, 'accus': eigen_accus(status, cfg)}
+    return {'controles': controles(feiten)}
+
 def api_model():
     with db() as con:
         config, _ = kv_lees(con, 'config', {})

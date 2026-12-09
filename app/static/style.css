@@ -70,7 +70,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 20px 24px 48px; }
   max-width: 1132px; width: calc(100% - 48px); margin: 16px auto 0; padding: 10px 14px; border-radius: 8px;
   border: 1px solid var(--rand); background: var(--kaart); display: flex; gap: 10px; align-items: flex-start;
 }
-.melding .icoon { flex: none; width: 18px; height: 18px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 12px;
+.melding .icoon, .controle .icoon { flex: none; width: 18px; height: 18px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 12px;
   display: inline-flex; align-items: center; justify-content: center; }
 
 .kaart { background: var(--kaart); border: 1px solid var(--rand); border-radius: 10px; padding: 16px 18px 12px; margin-bottom: 16px; }
@@ -171,3 +171,7 @@ th.tekst, td.tekst { text-align: left; }
 a.knop { text-decoration: none; display: inline-block; }
 .knop-hoofd { background: var(--inkt); color: var(--kaart); border-color: var(--inkt); }
 .knop-hoofd:hover { background: var(--inkt-2); }
+
+.controles { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.controle { display: flex; gap: 10px; align-items: flex-start; }
+.controle small { display: block; margin-top: 2px; }
