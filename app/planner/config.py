@@ -41,7 +41,7 @@ TUNABLES = (
     Tunable('MIN_MARGE', 'min_margin', 0, 0, 0.10),
     Tunable('SLIJTAGE', 'wear_cost', 0.02, 0, 0.06),
     Tunable('VERBRUIK_FACTOR', 'consumption_factor', 1, 0.6, 1.6),
-    Tunable('PV_SCHAAL', 'pv_scale', 1, 0.5, 1.5),
+    Tunable('PV_SCHAAL', 'pv_scale', 1, 0.3, 3),
     # Not in the reference script; the defaults keep its behaviour.
     Tunable('VOORSPELLING_VERTROUWEN', 'forecast_trust', 1, 0.5, 1),
     Tunable('TERUGLEVERKOSTEN', 'feed_in_cost', 0, 0, 0.30),

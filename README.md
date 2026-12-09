@@ -153,7 +153,8 @@ forecasts the coming seven days and tunes eight planner settings within fixed li
 week at most. The result is on the **Week** tab, with a log of every change and why.
 
 - Without `CLAUDE_API_KEY` it uses its own calculation: consumption against the outside temperature, checked on
-  your own history. That model is only used when it predicts better than the plain hour profile.
+  your own history. That model is only used when it predicts better than the plain hour profile. It also corrects
+  the solar scale (`PV_SCHAAL`) when the forecast of the last full days was more than 10% off.
 - With a key, Claude judges the figures and proposes the forecast and the settings. Every value is checked against
   the same limits before it is used; if Claude cannot be reached, the own calculation is used. The key is read from
   the environment only and is never stored or shown. It is one call a week.

@@ -5,6 +5,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- The solar scale `PV_SCHAAL` may now be set between 0.3 and 3 (was 0.5 to 1.5), so a forecast that is structurally
+  off can be corrected. Without `CLAUDE_API_KEY` the weekly review now tunes it too: the current scale times measured
+  over predicted solar of the last seven full days (at least three, only when more than 10% off, at most a quarter
+  of the range per week). A value Claude proposes wins.
+
 ### Fixed
 - Battery names are the same from every source. The server maps the names a source sends (`Venus1`, `Venus2`) to
   the batteries of the profile, ignores unknown ones and keeps one entry per battery, so the tab *Nu* no longer

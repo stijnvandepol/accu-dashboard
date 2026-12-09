@@ -395,6 +395,27 @@ def _checked_settings(current: dict[str, float], advice: dict | None) -> tuple[d
     return new, changes
 
 
+PV_SCALE_DAYS = 7  # full days the own calculation looks at
+PV_SCALE_MIN_DAYS = 3
+PV_SCALE_DEADBAND = 0.10  # no change while the forecast is within 10% of reality
+
+
+def _own_pv_scale(full: list[dict], current: float) -> float | None:
+    """The solar scale the own calculation would set: the current scale times measured over predicted solar of the
+    last full days. Without a key nothing else tunes PV_SCHAAL, so a forecast that is structurally off (a learned
+    factor against its limit, a missing inverter) would never be corrected. None when there is too little to go on
+    or the forecast is close enough."""
+    pairs = [
+        (h['opwek'], h['opwekVoorspeld'])
+        for h in full[-PV_SCALE_DAYS:]
+        if h['opwek'] is not None and h['opwekVoorspeld'] is not None and h['opwekVoorspeld'] > 0.3
+    ]
+    if len(pairs) < PV_SCALE_MIN_DAYS:
+        return None
+    ratio = sum(m for m, _ in pairs) / sum(p for _, p in pairs)
+    return current * ratio if abs(ratio - 1) > PV_SCALE_DEADBAND else None
+
+
 def _plain(x: float) -> str:
     return str(int(x)) if float(x).is_integer() else str(x)
 
@@ -462,6 +483,10 @@ def review(
 
     forecast = _checked_days(own, advice)
     new_settings, changes = _checked_settings(settings, advice)
+    asked_for_solar = bool(advice and isinstance(advice.get('config'), dict) and 'PV_SCHAAL' in advice['config'])
+    if not asked_for_solar and (own_scale := _own_pv_scale(full, settings['PV_SCHAAL'])) is not None:
+        new_settings, more = _checked_settings(new_settings, {'config': {'PV_SCHAAL': own_scale}})
+        changes += more
     # day factor: expected consumption divided by what the planner itself would calculate for that day
     # (hour profile x VERBRUIK_FACTOR), so the two do not count twice
     # A day whose forecast is the hour profile itself gets factor 1: the planner then applies VERBRUIK_FACTOR
