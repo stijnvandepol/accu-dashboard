@@ -33,7 +33,8 @@ log = logging.getLogger('laadplanner')
 # HTTP
 # ---------------------------------------------------------------------
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-        '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon'}
+        '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+        '.svg': 'image/svg+xml', '.ico': 'image/x-icon'}
 
 class Handler(BaseHTTPRequestHandler):
     server_version = f'Laadplanner/{__version__}'

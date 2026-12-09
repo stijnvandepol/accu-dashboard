@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Thuisaccu's</title>
+<title data-i18n="app.titel" data-i18n="kop.titel">Thuisaccu's</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='4' width='11' height='8' rx='1.5' fill='%23257de0'/%3E%3Crect x='13' y='6.5' width='1.5' height='3' rx='.5' fill='%23257de0'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -11,15 +11,16 @@
 <div class="viz-root">
   <header class="kop">
     <div class="kop-links">
-      <h1>Thuisaccu's</h1>
-      <span class="status" id="status" role="status">laden...</span>
+      <h1 data-i18n="kop.titel">Thuisaccu's</h1>
+      <span class="status" id="status" role="status" data-i18n="status.laden">laden...</span>
     </div>
-    <nav class="tabs" role="tablist" aria-label="Weergave">
-      <button role="tab" data-tab="nu" aria-selected="true">Nu</button>
-      <button role="tab" data-tab="dag" aria-selected="false">Dag</button>
-      <button role="tab" data-tab="week" aria-selected="false">Week</button>
-      <button role="tab" data-tab="model" aria-selected="false">Model</button>
-      <button role="tab" data-tab="instellingen" aria-selected="false">Instellingen</button>
+    <select id="taal" class="taal" aria-label="Taal / Language"></select>
+    <nav class="tabs" role="tablist" aria-label="Weergave" data-i18n-aria="tab.weergave">
+      <button role="tab" data-tab="nu" aria-selected="true" data-i18n="tab.nu">Nu</button>
+      <button role="tab" data-tab="dag" aria-selected="false" data-i18n="tab.dag">Dag</button>
+      <button role="tab" data-tab="week" aria-selected="false" data-i18n="tab.week">Week</button>
+      <button role="tab" data-tab="model" aria-selected="false" data-i18n="tab.model">Model</button>
+      <button role="tab" data-tab="instellingen" aria-selected="false" data-i18n="tab.instellingen" data-i18n="config.kop">Instellingen</button>
     </nav>
   </header>
 
@@ -30,48 +31,48 @@
     <section id="tab-nu" class="tab" role="tabpanel">
       <div class="hero-rij">
         <div class="hero">
-          <div class="hero-label">Accu's samen</div>
+          <div class="hero-label" data-i18n="nu.hero">Accu's samen</div>
           <div class="hero-waarde" id="hero-soc">-</div>
           <div class="hero-sub" id="hero-sub"></div>
         </div>
         <div class="tegels" id="tegels-nu"></div>
       </div>
       <div class="kaart" id="kaart-sturing">
-        <div class="kaart-kop"><h2>Sturing</h2><span class="kaart-sub" id="sturing-sub"></span></div>
+        <div class="kaart-kop"><h2 data-i18n="sturing.kop">Sturing</h2><span class="kaart-sub" id="sturing-sub"></span></div>
         <div class="sturing">
-          <label>Strategie
+          <label><span data-i18n="sturing.strategie">Strategie</span>
             <select id="sturing-strategie">
-              <option value="maximale_besparing">Maximale besparing (plan volgen)</option>
-              <option value="eigen_verbruik_zon">Eigen verbruik zon (niet laden van het net)</option>
-              <option value="nul_op_de_meter">Alleen nul op de meter</option>
+              <option value="maximale_besparing" data-i18n="strategie.max">Maximale besparing (plan volgen)</option>
+              <option value="eigen_verbruik_zon" data-i18n="strategie.zon">Eigen verbruik zon (niet laden van het net)</option>
+              <option value="nul_op_de_meter" data-i18n="strategie.nul">Alleen nul op de meter</option>
             </select>
           </label>
-          <span class="sturing-groep" role="group" aria-label="Handmatig ingrijpen">
-            <span>Handmatig</span>
-            <select id="sturing-duur" aria-label="Duur">
-              <option value="60">1 uur</option>
-              <option value="120" selected>2 uur</option>
-              <option value="240">4 uur</option>
-              <option value="480">8 uur</option>
+          <span class="sturing-groep" role="group" aria-label="Handmatig ingrijpen" data-i18n-aria="sturing.handmatig_groep">
+            <span data-i18n="sturing.handmatig">Handmatig</span>
+            <select id="sturing-duur" aria-label="Duur" data-i18n-aria="duur.aria">
+              <option value="60" data-i18n="duur.1">1 uur</option>
+              <option value="120" selected data-i18n="duur.2">2 uur</option>
+              <option value="240" data-i18n="duur.4">4 uur</option>
+              <option value="480" data-i18n="duur.8">8 uur</option>
             </select>
-            <button class="knop" data-override="LADEN">Laden</button>
-            <button class="knop" data-override="VASTHOUDEN">Vasthouden</button>
-            <button class="knop" data-override="AUTO">Nul op de meter</button>
-            <button class="knop" id="sturing-opheffen">Opheffen</button>
+            <button class="knop" data-override="LADEN" data-i18n="actie.laden">Laden</button>
+            <button class="knop" data-override="VASTHOUDEN" data-i18n="actie.vasthouden">Vasthouden</button>
+            <button class="knop" data-override="AUTO" data-i18n="actie.nul">Nul op de meter</button>
+            <button class="knop" id="sturing-opheffen" data-i18n="sturing.opheffen">Opheffen</button>
           </span>
         </div>
         <p class="tekst" id="sturing-tekst"></p>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Prijs en plan</h2><span class="kaart-sub" id="plan-sub"></span></div>
+        <div class="kaart-kop"><h2 data-i18n="plan.kop">Prijs en plan</h2><span class="kaart-sub" id="plan-sub"></span></div>
         <div class="grafiek" id="g-plan-prijs"></div>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Accu-inhoud volgens plan</h2><span class="kaart-sub">gemeten (afgelopen 12 uur) en gepland</span></div>
+        <div class="kaart-kop"><h2 data-i18n="plansoc.kop">Accu-inhoud volgens plan</h2><span class="kaart-sub" data-i18n="plansoc.sub">gemeten (afgelopen 12 uur) en gepland</span></div>
         <div class="grafiek" id="g-plan-soc"></div>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Verbruik en zon</h2><span class="kaart-sub">voorspelling per kwartier</span></div>
+        <div class="kaart-kop"><h2 data-i18n="energie.kop">Verbruik en zon</h2><span class="kaart-sub" data-i18n="energie.sub">voorspelling per kwartier</span></div>
         <div class="grafiek" id="g-plan-energie"></div>
       </div>
     </section>
@@ -79,27 +80,27 @@
     <!-- DAG -->
     <section id="tab-dag" class="tab" role="tabpanel" hidden>
       <div class="filters">
-        <button class="knop" id="dag-terug" aria-label="Vorige dag">&#8249;</button>
-        <input type="date" id="dag-datum" aria-label="Datum">
-        <button class="knop" id="dag-vooruit" aria-label="Volgende dag">&#8250;</button>
-        <button class="knop" id="dag-vandaag">Vandaag</button>
+        <button class="knop" id="dag-terug" aria-label="Vorige dag" data-i18n-aria="dag.vorige">&#8249;</button>
+        <input type="date" id="dag-datum" aria-label="Datum" data-i18n-aria="dag.datum">
+        <button class="knop" id="dag-vooruit" aria-label="Volgende dag" data-i18n-aria="dag.volgende">&#8250;</button>
+        <button class="knop" id="dag-vandaag" data-i18n="dag.vandaag">Vandaag</button>
         <span class="kaart-sub" id="dag-bron"></span>
       </div>
       <div class="tegels tegels-breed" id="tegels-dag"></div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Verbruik</h2><span class="kaart-sub">werkelijk tegenover voorspeld</span></div>
+        <div class="kaart-kop"><h2 data-i18n="dag.verbruik">Verbruik</h2><span class="kaart-sub" data-i18n="dag.werkelijk_voorspeld">werkelijk tegenover voorspeld</span></div>
         <div class="grafiek" id="g-dag-verbruik"></div>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Accu-inhoud</h2><span class="kaart-sub">werkelijk tegenover gepland</span></div>
+        <div class="kaart-kop"><h2 data-i18n="dag.soc">Accu-inhoud</h2><span class="kaart-sub" data-i18n="dag.werkelijk_gepland">werkelijk tegenover gepland</span></div>
         <div class="grafiek" id="g-dag-soc"></div>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Prijs en wat de accu's deden</h2></div>
+        <div class="kaart-kop"><h2 data-i18n="dag.prijs">Prijs en wat de accu's deden</h2></div>
         <div class="grafiek" id="g-dag-prijs"></div>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Zon</h2><span class="kaart-sub">werkelijk tegenover voorspeld</span></div>
+        <div class="kaart-kop"><h2 data-i18n="dag.zon">Zon</h2><span class="kaart-sub" data-i18n="dag.werkelijk_voorspeld">werkelijk tegenover voorspeld</span></div>
         <div class="grafiek" id="g-dag-zon"></div>
       </div>
     </section>
@@ -107,24 +108,24 @@
     <!-- WEEK -->
     <section id="tab-week" class="tab" role="tabpanel" hidden>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Komende 7 dagen</h2><span class="kaart-sub" id="week-bron"></span></div>
+        <div class="kaart-kop"><h2 data-i18n="week.kop">Komende 7 dagen</h2><span class="kaart-sub" id="week-bron"></span></div>
         <div class="tegels tegels-breed" id="tegels-week"></div>
         <div class="grafiek" id="g-week-kosten"></div>
         <div class="tabel-wrap" id="t-week"></div>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Wekelijkse controle</h2><span class="kaart-sub" id="controle-sub"></span>
-          <button class="knop" id="controle-draai" hidden>Nu draaien</button></div>
+        <div class="kaart-kop"><h2 data-i18n="controle.kop">Wekelijkse controle</h2><span class="kaart-sub" id="controle-sub"></span>
+          <button class="knop" id="controle-draai" hidden data-i18n="controle.draai">Nu draaien</button></div>
         <p class="tekst" id="controle-tekst"></p>
         <div class="tabel-wrap" id="t-controle"></div>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Terugblik</h2><span class="kaart-sub" id="terug-sub"></span></div>
+        <div class="kaart-kop"><h2 data-i18n="terug.kop">Terugblik</h2><span class="kaart-sub" id="terug-sub"></span></div>
         <p class="tekst" id="terug-tekst"></p>
         <div class="tegels tegels-breed" id="tegels-terug"></div>
-        <h3>Verbruik per dag</h3>
+        <h3 data-i18n="terug.verbruik">Verbruik per dag</h3>
         <div class="grafiek" id="g-terug-verbruik"></div>
-        <h3>Bespaard per dag</h3>
+        <h3 data-i18n="terug.bespaard">Bespaard per dag</h3>
         <div class="grafiek" id="g-terug-besparing"></div>
       </div>
     </section>
@@ -133,17 +134,17 @@
     <section id="tab-model" class="tab" role="tabpanel" hidden>
       <div class="tegels tegels-breed" id="tegels-model"></div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Verbruikspatroon</h2><span class="kaart-sub">geleerd uit de metingen, gemiddeld per uur</span></div>
+        <div class="kaart-kop"><h2 data-i18n="profiel.kop">Verbruikspatroon</h2><span class="kaart-sub" data-i18n="profiel.sub">geleerd uit de metingen, gemiddeld per uur</span></div>
         <div class="grafiek" id="g-profiel"></div>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Schaduwmodus</h2><span class="kaart-sub">de container plant zelf mee; hier staat hoe vaak hij hetzelfde besluit als de Homey-planner</span></div>
+        <div class="kaart-kop"><h2 data-i18n="schaduw.kop">Schaduwmodus</h2><span class="kaart-sub" data-i18n="schaduw.sub">de container plant zelf mee; hier staat hoe vaak hij hetzelfde besluit als de Homey-planner</span></div>
         <div class="tegels tegels-breed" id="tegels-schaduw"></div>
         <p class="tekst" id="schaduw-uitleg"></p>
         <div class="tabel-wrap" id="t-schaduw"></div>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Instellingen</h2><span class="kaart-sub">bijgesteld door de wekelijkse controle, binnen vaste grenzen</span></div>
+        <div class="kaart-kop"><h2 data-i18n="tab.instellingen" data-i18n="config.kop">Instellingen</h2><span class="kaart-sub" data-i18n="config.sub">bijgesteld door de wekelijkse controle, binnen vaste grenzen</span></div>
         <p class="tekst" id="model-waarom"></p>
         <div class="tabel-wrap" id="t-config"></div>
       </div>
@@ -154,34 +155,34 @@
       <p class="tekst" id="inst-melding"></p>
       <form id="inst-form">
         <div class="kaart">
-          <div class="kaart-kop"><h2>Huis en accu's</h2><span class="kaart-sub">het huishoudprofiel waar de planner mee rekent</span></div>
-          <h3>Accu's</h3>
+          <div class="kaart-kop"><h2 data-i18n="inst.huis_kop">Huis en accu's</h2><span class="kaart-sub" data-i18n="inst.huis_sub">het huishoudprofiel waar de planner mee rekent</span></div>
+          <h3 data-i18n="inst.accus">Accu's</h3>
           <div class="tabel-wrap"><table id="inst-accus"></table></div>
-          <p><button type="button" class="knop" id="inst-accu-erbij">Accu toevoegen</button></p>
-          <h3>Huis, panelen en contract</h3>
+          <p><button type="button" class="knop" id="inst-accu-erbij" data-i18n="inst.accu_erbij">Accu toevoegen</button></p>
+          <h3 data-i18n="inst.huis_h3">Huis, panelen en contract</h3>
           <div class="formulier" id="inst-profiel"></div>
-          <p class="kaart-sub">Het script Accu-Uitvoerder bewaakt zelf ook reserve, zekering en kou, met de waarden die in dat script staan. Pas die daar aan als je ze hier wijzigt.</p>
+          <p class="kaart-sub" data-i18n="inst.script_noot">Het script Accu-Uitvoerder bewaakt zelf ook reserve, zekering en kou, met de waarden die in dat script staan. Pas die daar aan als je ze hier wijzigt.</p>
         </div>
         <div class="kaart">
-          <div class="kaart-kop"><h2>Planner</h2><span class="kaart-sub">de eerste acht stelt de wekelijkse controle zelf bij; de rest alleen jij</span></div>
+          <div class="kaart-kop"><h2 data-i18n="inst.planner_kop">Planner</h2><span class="kaart-sub" data-i18n="inst.planner_sub">de eerste acht stelt de wekelijkse controle zelf bij; de rest alleen jij</span></div>
           <div class="tabel-wrap"><table id="inst-planner"></table></div>
         </div>
-        <p class="knoppen"><button type="submit" class="knop knop-hoofd" id="inst-opslaan">Opslaan</button> <span class="kaart-sub" id="inst-status"></span></p>
+        <p class="knoppen"><button type="submit" class="knop knop-hoofd" id="inst-opslaan" data-i18n="inst.opslaan">Opslaan</button> <span class="kaart-sub" id="inst-status"></span></p>
       </form>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Back-up en voorbeelden</h2><span class="kaart-sub">zonder locatie, token, wachtwoord of sleutel</span></div>
+        <div class="kaart-kop"><h2 data-i18n="inst.backup_kop">Back-up en voorbeelden</h2><span class="kaart-sub" data-i18n="inst.backup_sub">zonder locatie, token, wachtwoord of sleutel</span></div>
         <p class="knoppen">
-          <a class="knop" href="/api/instellingen/export" download="laadplanner-instellingen.json">Exporteren</a>
-          <label class="knop">Importeren<input type="file" id="inst-import" accept="application/json,.json" hidden></label>
+          <a class="knop" href="/api/instellingen/export" download="laadplanner-instellingen.json" data-i18n="inst.exporteren">Exporteren</a>
+          <label class="knop"><span data-i18n="inst.importeren">Importeren</span><input type="file" id="inst-import" accept="application/json,.json" hidden></label>
         </p>
         <p class="knoppen">
-          <select id="inst-voorbeeld" aria-label="Voorbeeldprofiel"></select>
-          <button type="button" class="knop" id="inst-voorbeeld-laad">Voorbeeld laden</button>
+          <select id="inst-voorbeeld" aria-label="Voorbeeldprofiel" data-i18n-aria="inst.voorbeeld_aria"></select>
+          <button type="button" class="knop" id="inst-voorbeeld-laad" data-i18n="inst.voorbeeld_laad">Voorbeeld laden</button>
         </p>
         <p class="tekst" id="inst-voorbeeld-tekst"></p>
       </div>
       <div class="kaart">
-        <div class="kaart-kop"><h2>Logboek van wijzigingen</h2></div>
+        <div class="kaart-kop"><h2 data-i18n="inst.logboek">Logboek van wijzigingen</h2></div>
         <div class="tabel-wrap" id="inst-logboek"></div>
       </div>
     </section>
@@ -189,7 +190,6 @@
 
   <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
 </div>
-<script src="grafiek.js"></script>
-<script src="app.js"></script>
+<script src="i18n.js"></script>
 </body>
 </html>
