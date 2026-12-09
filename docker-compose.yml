@@ -1,0 +1,26 @@
+# Accu-dashboard
+# Zelf bouwen op de NAS (geen registry nodig):  docker compose up -d --build
+# Of de image van GitHub gebruiken:              docker compose pull && docker compose up -d
+services:
+  accu-dashboard:
+    image: ghcr.io/stijnvandepol/accu-dashboard:latest
+    build: .                 # met --build maakt de NAS de image zelf uit deze map
+    container_name: accu-dashboard
+    restart: unless-stopped
+    init: true               # stopt netjes en direct bij docker stop / herstart van de NAS
+    # Draai je liever niet als root? Zet hier de uid:gid van de eigenaar van ./data (id -u / id -g via SSH)
+    # user: "1026:100"
+    environment:
+      DASHBOARD_TOKEN: ${DASHBOARD_TOKEN}
+      DASHBOARD_LAT: ${DASHBOARD_LAT:-52.1}
+      DASHBOARD_LON: ${DASHBOARD_LON:-5.2}
+      TZ: Europe/Amsterdam
+    ports:
+      - "8095:8080"          # dashboard op http://<ip-van-de-nas>:8095
+    volumes:
+      - ./data:/data         # database; neem deze map mee in je backup
+    # afgeschermd: alleen /data is schrijfbaar, geen extra rechten
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
