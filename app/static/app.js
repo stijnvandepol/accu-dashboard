@@ -254,6 +254,25 @@
       $('t-week').replaceChildren();
     }
 
+    // wekelijkse controle: wie hem deed, het verbruiksmodel en wat er is bijgesteld
+    const m = w && w.verbruikModel;
+    $('controle-sub').textContent = d.claude ? 'met Claude' : 'eigen berekening (geen CLAUDE_API_KEY)';
+    $('controle-draai').hidden = !d.kan_draaien;
+    $('controle-tekst').textContent = [
+      w && w.claudeFout ? 'Claude kon niet gebruikt worden (' + w.claudeFout + '); de eigen berekening is gebruikt.' : '',
+      !m ? 'Verbruik: het uurprofiel; voor een model met de buitentemperatuur zijn minstens 5 volledige dagen nodig.'
+        : 'Verbruik: ' + nl(m.basis, 1) + ' kWh per dag plus ' + nl(m.perGraad, 2) + ' kWh per graad onder 16 °C (' + m.punten + ' dagen). '
+          + (m.foutModelPct == null ? '' : 'Getoetst op het scorelog zit dit model er gemiddeld ' + nl(m.foutModelPct, 0) + '% naast'
+            + (m.foutProfielPct == null ? '. ' : ', het uurprofiel ' + nl(m.foutProfielPct, 0) + '%. ')
+            + (m.gebruikt === false ? 'Het uurprofiel voorspelt beter en wordt gebruikt.' : 'Het model wordt gebruikt.')),
+      w && w.waarom ? w.waarom : '',
+    ].filter(Boolean).join(' ');
+    const logboek = (d.config_log || []).slice().reverse();
+    $('t-controle').replaceChildren(...(logboek.length ? [G.tabel(['Wanneer', 'Door', 'Wijziging', 'Waarom'], logboek.map(r => [
+      G.fDagUur.format(new Date(r.t)), r.wie,
+      Object.keys(r.wijzigingen).map(k => k + ': ' + (r.wijzigingen[k].oud == null ? 'standaard' : r.wijzigingen[k].oud) + ' → ' + r.wijzigingen[k].nieuw).join(', '),
+      r.waarom || '']))] : []));
+
     // terugblik uit het scorelog
     const dagen = Object.keys(d.score || {}).sort().filter(k => k < vandaagLokaal()).slice(-14);
     const rij = k => d.score[k];
@@ -262,7 +281,7 @@
     const volledig = dagen.filter(k => rij(k).n >= 90);
     const afw = volledig.filter(k => rij(k).vV && werkelijk(k)).map(k => Math.abs(rij(k).vV - werkelijk(k)) / werkelijk(k) * 100);
     $('terug-sub').textContent = dagen.length ? dagen.length + ' dagen, waarvan ' + volledig.length + ' volledig gemeten' : '';
-    $('terug-tekst').textContent = (w && w.terugblikTekst) || (dagen.length ? '' : 'Het scorelog begon op 8 december; na een paar dagen verschijnt hier de terugblik.');
+    $('terug-tekst').textContent = (w && w.terugblikTekst) || (dagen.length ? '' : 'Na een paar volledige dagen verschijnt hier de terugblik.');
     tegels($('tegels-terug'), dagen.length ? [
       { label: 'Bespaard', waarde: eur(besparing.reduce((a, b) => a + b, 0)), delta: 'over ' + dagen.length + ' dagen' },
       { label: 'Afwijking verbruik', waarde: afw.length ? nl(afw.reduce((a, b) => a + b, 0) / afw.length, 0) + '%' : '-', delta: 'gemiddeld per volledige dag' },
@@ -351,6 +370,18 @@
     $('t-schaduw').replaceChildren(rijen.length ? G.tabel(['Kwartier', 'Homey', 'Container', 'Toelichting'], rijen, [3]) : document.createTextNode(''));
   }
 
+  $('controle-draai').addEventListener('click', async e => {
+    const knop = e.target, m = $('melding');
+    knop.disabled = true; knop.textContent = 'Bezig...';
+    try {
+      const r = await fetch('/api/weekcontrole', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Laadplanner': '1' }, body: '{}' });
+      const d = await r.json().catch(() => ({}));
+      m.hidden = r.ok;
+      if (!r.ok) m.textContent = 'Weekcontrole mislukt: ' + (d.fout || 'server gaf ' + r.status);
+      await laadWeek();
+    } finally { knop.disabled = false; knop.textContent = 'Nu draaien'; }
+  });
+
   // ---------- sturing: strategie en handmatig ingrijpen ----------
   const ACTIE_NAAM = { LADEN: 'laden', VASTHOUDEN: 'vasthouden', AUTO: 'nul op de meter' };
   function toonSturing(d) {
@@ -359,7 +390,7 @@
     document.querySelectorAll('#kaart-sturing select, #kaart-sturing button').forEach(e => { e.disabled = !d.kan_wijzigen; });
     document.querySelectorAll('[data-override]').forEach(b => b.setAttribute('aria-pressed', String(!!o && o.actie === b.dataset.override)));
     if (d.kan_wijzigen) $('sturing-opheffen').disabled = !o;
-    $('sturing-sub').textContent = o ? 'handmatig: ' + ACTIE_NAAM[o.actie] : (d.strategie === 'nul_op_de_meter' ? 'alleen nul op de meter' : 'volgt het plan');
+    $('sturing-sub').textContent = o ? 'handmatig: ' + ACTIE_NAAM[o.actie] : ({ nul_op_de_meter: 'alleen nul op de meter', eigen_verbruik_zon: 'eigen verbruik zon' }[d.strategie] || 'volgt het plan');
     $('sturing-tekst').textContent = !d.kan_wijzigen
       ? 'Alleen lezen. Stel DASHBOARD_WACHTWOORD in om hier de strategie te kiezen of handmatig in te grijpen.'
       : o ? 'Handmatig ' + ACTIE_NAAM[o.actie] + ' tot ' + fTijd.format(new Date(o.tot)) + (o.bron === 'homey' ? ' (ingesteld in Homey)' : '') + '. Daarna volgt de planner weer de strategie. De veiligheidsregels (zekering, reserve, kou) blijven gelden.'

@@ -176,6 +176,16 @@ Alles leert per huishouden uit de eigen metingen, met de huidige JavaScript-aanp
 4. Verbruiksmodel met temperatuur, geëvalueerd op het scorelog.
 5. Wijzigen in het dashboard vraagt een wachtwoord (`ADMIN_PASSWORD`); lezen blijft open op het thuisnetwerk.
 
+Stand na 0.5.0: punt 2, 3 en 4 zijn gebouwd, plus het scorelog in de container. Afwijkingen van de tekst hierboven:
+- punt 5: het wachtwoord heet `DASHBOARD_WACHTWOORD` (gebouwd in fase 2) en beschermt ook het lezen; er komt geen
+  tweede wachtwoord `ADMIN_PASSWORD`;
+- punt 3: het weekverslag staat in het dashboard en niet op de Homey-tijdlijn, omdat de container nooit zelf met
+  Homey praat; de Claude-aanroep gaat met de standaardbibliotheek (geen SDK), omdat de container geen
+  afhankelijkheden heeft;
+- punt 4: het temperatuurmodel wordt alleen gebruikt als het op de eigen historie beter voorspelt dan het uurprofiel;
+- punt 1 (setup-wizard, instellingenscherm, export/import, voorbeeldprofielen) staat nog open. Het logboek van
+  wijzigingen bestaat al (`config_log`).
+
 **Fase 4: klaar voor anderen.**
 1. Repo openbaar maken (na akkoord van de eigenaar): licentie, README voor nieuwe gebruikers, voorbeeldconfiguraties,
    `CONTRIBUTING.md`, issue-sjablonen, versienummers en een changelog. Persoonlijke gegevens uit de geschiedenis.
