@@ -1,4 +1,4 @@
-# Accu-dashboard
+# Laadplanner
 
 Zelf te hosten laadplanner en dashboard voor thuisaccu's, met Homey als koppeling naar de apparaten.
 Bedoeld om open source te worden. De lopende opdracht staat in `docs/OPDRACHT.md`; lees die eerst, en leg de open
