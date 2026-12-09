@@ -206,9 +206,11 @@ class Step(ServerCase):
             row = con.execute('SELECT * FROM kwartier WHERE t = ?', (quarter,)).fetchone()
             plan, _ = storage.kv_lees(con, 'plan')
             status, _ = storage.kv_lees(con, 'status')
+            readings = {r['name']: r for r in con.execute('SELECT * FROM battery_reading WHERE t = ?', (quarter,))}
         self.assertEqual(row['actie'], answer['plan'][0][1])
-        self.assertIsNotNone(row['soc1'])
-        self.assertIsNotNone(row['in2'])
+        self.assertEqual(sorted(readings), ['accu-1', 'accu-2'])
+        self.assertIsNotNone(readings['accu-1']['soc'])
+        self.assertIsNotNone(readings['accu-2']['kwh_in'])
         self.assertEqual(len(plan['slots']), len(answer['plan']))
         self.assertEqual(len(plan['slots'][0]), 8)
         self.assertEqual([a['naam'] for a in status['accus']], ['accu-1', 'accu-2'])

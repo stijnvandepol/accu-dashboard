@@ -11,8 +11,10 @@ from planner import score as score_log
 from planner.config import battery_name
 from planner.timeutil import get_tz
 from storage import (
+    BATTERY_VELDEN,
     KWARTIER_VELDEN,
     _lock,
+    battery_upsert,
     db,
     getal,
     kv_lees,
@@ -40,6 +42,20 @@ def eigen_accus(status, cfg):
             uit[naam] = {**a, 'naam': naam}
     return list(uit.values())
 
+OUDE_VELDEN = ['soc1', 'w1', 'in1', 'uit1', 'soc2', 'w2', 'in2', 'uit2']
+
+
+def oude_accus(con, t, waarden, cfg):
+    """De twee accu's van het oude Homey-script (velden soc1 .. uit2): accu 1 is Venus1, accu 2 is Venus2. Welke accu
+    in het profiel dat is, staat in battery_aliases; zonder alias de eerste en de tweede naam, op volgorde van naam."""
+    namen = sorted(b.name for b in cfg.batteries)
+    for nummer in (1, 2):
+        naam = battery_name(cfg, f'venus{nummer}') or (namen[nummer - 1] if len(namen) >= nummer else None)
+        if naam:
+                battery_upsert(con, t, naam, {'soc': waarden.get(f'soc{nummer}'), 'w': waarden.get(f'w{nummer}'),
+                                          'kwh_in': waarden.get(f'in{nummer}'), 'kwh_out': waarden.get(f'uit{nummer}')})
+
+
 def verwerk(p):
     nu = datetime.now(timezone.utc)
     with _lock, db() as con:
@@ -57,9 +73,11 @@ def verwerk(p):
                 continue
             t = kw_tijd(rij[0])
             if t:
-                kwartier_upsert(con, t, dict(zip(
+                waarden = dict(zip(
                     ['prijs', 'net_w', 'afn', 'ter', 'soc1', 'w1', 'in1', 'uit1', 'soc2', 'w2', 'in2', 'uit2'],
-                    [getal(x) for x in rij[1:13]], strict=True)))
+                    [getal(x) for x in rij[1:13]], strict=True))
+                kwartier_upsert(con, t, waarden)
+                oude_accus(con, t, waarden, cfg)
         for rij in hist.get('lp_log') or []:
             # [tijd, net W, opwek W, accu %]; de omvormer geeft 's nachts soms onzin, dan telt 0
             if not isinstance(rij, list) or len(rij) < 3:
@@ -78,6 +96,10 @@ def verwerk(p):
                 w['pv_w'] = 0   # de omvormer geeft 's nachts onzin; de koppeling stuurt geen uurlog die dat herstelt
             w['actie'] = str(m['actie'])[:20] if m.get('actie') else None
             kwartier_upsert(con, t, w)
+            oude_accus(con, t, {k: getal(m.get(k)) for k in OUDE_VELDEN}, cfg)
+            for naam, a in (m.get('accus') or {}).items() if isinstance(m.get('accus'), dict) else ():
+                if (eigen := battery_name(cfg, naam)) and isinstance(a, dict):
+                    battery_upsert(con, t, eigen, {k: getal(a.get(k)) for k in BATTERY_VELDEN})
 
         # 3. Plan: laatste plan bewaren, en het eerste plan van elke dag als dagvoorspelling vastleggen
         plan = p.get('plan')

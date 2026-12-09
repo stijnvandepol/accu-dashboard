@@ -6,9 +6,8 @@ step by step identical, so both planners decide the same (see tests/test_planner
 
 Row layouts (kept from the reference script, so existing history can be reused):
   history row: [time, price, grid W, import kWh, export kWh,
-                battery A %, battery A W, battery A charged kWh, battery A discharged kWh,
-                battery B %, battery B W, battery B charged kWh, battery B discharged kWh]
-               (A and B are PlannerConfig.log_batteries)
+                then per battery of PlannerConfig.log_batteries, in that order:
+                battery %, battery W, battery charged kWh, battery discharged kWh]
   solar row:   [time, grid W, solar W, battery %]
   plan row:    [time UTC, action, battery W (+ = charging), battery % at start, buy price EUR/kWh,
                 net demand W, 1 = predicted price]
@@ -201,7 +200,9 @@ def make_plan(inp: PlanInput) -> PlanResult:
     solar_now = 0 if (irradiance.available and irradiance.at(inp.now_ms) < DARK_W_M2) else (inp.solar_w or 0)
 
     efficiency, efficiency_source = learn_efficiency(inp.history, cfg)
-    profile = ConsumptionProfile.learn(inp.history, irradiance, pv_factor, tz, cfg.default_consumption_w)
+    profile = ConsumptionProfile.learn(
+        inp.history, irradiance, pv_factor, tz, cfg.default_consumption_w, len(cfg.log_batteries)
+    )
     _fill_demand(slots, cfg, tz, profile, irradiance, pv_factor)
     if inp.grid_w is not None:
         # the running quarter: measured solar weighs more than the forecast
@@ -364,14 +365,16 @@ def calibrate_solar(solar_log: Sequence[Sequence], irradiance: _Irradiance, star
 # ---------------------------------------------------------------------------
 # 4. Learning: efficiency and consumption
 # ---------------------------------------------------------------------------
-_COLUMN_GROUPS = ((5, 7, 8), (9, 11, 12))  # (soc %, charged kWh, discharged kWh) per battery in a history row
+def _column_groups(batteries: int) -> list[tuple[int, int, int]]:
+    """(soc %, charged kWh, discharged kWh) columns per battery in a history row; 4 columns each, from column 5."""
+    return [(5 + 4 * i, 7 + 4 * i, 8 + 4 * i) for i in range(batteries)]
 
 
 def learn_efficiency(history: Sequence[Sequence], cfg: PlannerConfig) -> tuple[float, str]:
     """Efficiency per direction from the counters: charged x eta = discharged / eta + change in content."""
     capacity = {b.name: b.capacity_kwh for b in cfg.batteries}
     charged = discharged = delta = 0.0
-    for name, (c_soc, c_in, c_out) in zip(cfg.log_batteries, _COLUMN_GROUPS, strict=True):
+    for name, (c_soc, c_in, c_out) in zip(cfg.log_batteries, _column_groups(len(cfg.log_batteries)), strict=True):
         if name not in capacity:
             continue  # a column without a battery in this household (it may still hold old data)
         rows = [r for r in history if r[c_soc] is not None and r[c_in] is not None and r[c_out] is not None]
@@ -399,19 +402,27 @@ class ConsumptionProfile:
 
     @classmethod
     def learn(
-        cls, history: Sequence[Sequence], irradiance: _Irradiance, pv_factor: float, tz: tzinfo, default_w: float
+        cls,
+        history: Sequence[Sequence],
+        irradiance: _Irradiance,
+        pv_factor: float,
+        tz: tzinfo,
+        default_w: float,
+        batteries: int = 2,
     ) -> ConsumptionProfile:
         """Gross consumption = from the grid + out of the batteries + estimated solar."""
         profile = cls(default_w)
+        groups = _column_groups(batteries)
         for a, b in zip(history, history[1:], strict=False):
             ta, tb = parse_minute(a[0]), parse_minute(b[0])
             hours = (tb - ta) / HOUR_MS
             if hours < 0.15 or hours > 0.4:
                 continue
-            if any(a[k] is None or b[k] is None for k in (3, 4, 7, 8, 11, 12)):
+            counters = [3, 4] + [k for _, c_in, c_out in groups for k in (c_in, c_out)]
+            if any(a[k] is None or b[k] is None for k in counters):
                 continue
             grid = (b[3] - a[3]) - (b[4] - a[4])
-            from_batteries = (b[8] - a[8]) - (b[7] - a[7]) + (b[12] - a[12]) - (b[11] - a[11])
+            from_batteries = sum((b[c_out] - a[c_out]) - (b[c_in] - a[c_in]) for _, c_in, c_out in groups)
             gross = grid + from_batteries + irradiance.at(ta) * pv_factor / 1000 * hours
             if gross < -0.5 or gross > 5:
                 continue  # measurement error

@@ -57,6 +57,7 @@ class DashboardData(unittest.TestCase):
         with storage.db() as con:
             con.execute("DELETE FROM kv WHERE k IN ('planner_config', 'status', 'model', 'fout', 'laatste_ontvangst')")
             con.execute('DELETE FROM kwartier')
+            con.execute('DELETE FROM battery_reading')
             con.execute('DELETE FROM voorspelling')
 
     def get(self, path):
@@ -151,10 +152,12 @@ class DashboardData(unittest.TestCase):
             # grid plus 1000 W of solar in the previous one: 1400 W consumption
             for i in range(9):
                 t = (start + timedelta(minutes=15 * i)).strftime('%Y-%m-%dT%H:%M')
-                con.execute(
-                    'INSERT INTO kwartier (t, pv_w, afn, ter, in1, uit1, in2, uit2) VALUES (?,?,?,?,?,?,?,?)',
-                    (t, 1000, 0.1 * i, 0, 0, 0, 0, 0),
-                )
+                con.execute('INSERT INTO kwartier (t, pv_w, afn, ter) VALUES (?,?,?,?)', (t, 1000, 0.1 * i, 0))
+                for name in ('accu-1', 'accu-2'):
+                    con.execute(
+                        'INSERT INTO battery_reading (t, name, soc, w, kwh_in, kwh_out) VALUES (?,?,?,?,?,?)',
+                        (t, name, 50, 0, 0, 0),
+                    )
             for i in range(96):
                 t = (start + timedelta(minutes=15 * i)).strftime('%Y-%m-%dT%H:%M')
                 con.execute(

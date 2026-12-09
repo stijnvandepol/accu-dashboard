@@ -38,18 +38,21 @@ class Checks(unittest.TestCase):
         )  # fmt: skip
         self.assertEqual((profile.main_fuse_a, profile.allow_selling, profile.timezone), (35, True, 'Europe/Brussels'))
         self.assertEqual(profile.net_metering_until, '2027-01-01T00:00:00+01:00')
-        self.assertEqual((profile.batteries[0].name, profile.log_batteries), ('thuis', ('thuis', '')))
+        self.assertEqual((profile.batteries[0].name, profile.log_batteries), ('thuis', ('thuis',)))
         self.assertEqual((profile.energy_levels, profile.latitude), (80, 52.1))  # not editable: ignored
 
-    def test_history_columns_keep_their_battery(self):
-        both = [{'name': n, 'min_pct': 12, 'capacity_kwh': 5, 'max_w': 2500} for n in ('accu-2', 'accu-1')]
+    def test_history_follows_the_batteries_of_the_profile(self):
+        three = [{'name': n, 'min_pct': 12, 'capacity_kwh': 5, 'max_w': 2500} for n in ('accu-2', 'accu-1', 'accu-3')]
         self.assertEqual(
-            settings.checked_profile(PlannerConfig(), {'batteries': both}).log_batteries, ('accu-1', 'accu-2')
+            settings.checked_profile(PlannerConfig(), {'batteries': three}).log_batteries,
+            ('accu-2', 'accu-1', 'accu-3'),
         )
-        only_second = settings.checked_profile(PlannerConfig(), {'batteries': both[:1]})
-        self.assertEqual(only_second.log_batteries, ('', 'accu-2'))  # not moved onto accu-1's history
-        renamed = settings.checked_profile(PlannerConfig(), {'batteries': [both[0], both[1] | {'name': 'thuis'}]})
-        self.assertEqual(renamed.log_batteries, ('thuis', 'accu-2'))
+        self.assertEqual(
+            settings.checked_profile(PlannerConfig(), {'batteries': three[1:2]}).log_batteries, ('accu-1',)
+        )
+        too_many = [{**three[0], 'name': f'accu-{i}'} for i in range(settings.MAX_BATTERIES + 1)]
+        with self.assertRaises(settings.Invalid):
+            settings.checked_profile(PlannerConfig(), {'batteries': too_many})
 
     def test_invalid_changes_are_refused(self):
         battery = {'name': 'accu-1', 'min_pct': 12, 'capacity_kwh': 5, 'max_w': 2500}

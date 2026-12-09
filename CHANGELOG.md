@@ -5,6 +5,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- One to eight batteries (was one or two). The readings of each battery are kept in their own table
+  (`battery_reading`, schema version 2) instead of two fixed column groups; on the first start the old columns are
+  copied into it, after a back-up (`accu.db.bak-v1`). The old columns stay in the file, unused. The planner reads its
+  history per battery, so a household with one battery now also learns its consumption from the counters.
+- The dashboard's day charts show one line per battery of the profile.
+
 ### Added
 - Database schema versioning (`PRAGMA user_version`) with migrations, each in one transaction. Before a migration runs
   on an existing database a copy is made next to it (`accu.db.bak-v<version>`). A database from a newer version is

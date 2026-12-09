@@ -39,7 +39,7 @@ a HomeWizard P1 meter, solar panels, 3x25 A, Frank Energie.
 |---|---|---|
 | Batteries | Marstek Venus E (driver `marstek_venus`) | The reference setup; runs daily. |
 | | Any battery whose Homey app has Homey's standard `target_power` (driver `homey_target_power`) | Written from Homey's documentation, **not tested on a device or with a specific brand**. A target power has no end time: if the Homey script stops, the battery keeps its last power. Start with `LIVE = false`. |
-| Number of batteries | One or two | The history has two battery columns. |
+| Number of batteries | One to eight | Each battery keeps its own history; they may be of different brands. |
 | Prices | Frank Energie (quarter prices, all-in) | Default. |
 | | Day-ahead prices through EnergyZero, with your own markup and energy tax | Hourly prices, for any dynamic contract. Fill in markup and tax yourself on the tab *Instellingen*. |
 | | Fixed tariff | One price per kWh and one for feed-in after net metering ends. |
