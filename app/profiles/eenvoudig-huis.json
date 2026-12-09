@@ -1,0 +1,42 @@
+{
+  "laadplanner_export": 1,
+  "naam": "Eenvoudig huis",
+  "beschrijving": "Een thuisaccu van 5 kWh, panelen op het zuiden, 3x25 A. Slaat alleen zonoverschot op en laadt niet van het net; geschikt bij een vast contract.",
+  "profiel": {
+    "timezone": "Europe/Amsterdam",
+    "net_metering_until": "2027-01-01T00:00:00+01:00",
+    "batteries": [
+      {
+        "name": "accu-1",
+        "min_pct": 10,
+        "capacity_kwh": 5.0,
+        "max_w": 2500,
+        "controlled": true
+      }
+    ],
+    "main_fuse_a": 25,
+    "roof_tilt": 30,
+    "roof_azimuth": 0,
+    "hardware_min_pct": 10,
+    "soc_max_pct": 100,
+    "vat": 0.21,
+    "feed_in_markup": 0.0182,
+    "allow_selling": false,
+    "solar_per_quarter": false
+  },
+  "instellingen": {
+    "LAAG_W": 250,
+    "ETA_LAAG_KORTING": 0.05,
+    "EEN_ACCU_ONDER_W": 600,
+    "KOUD_STOP": 1,
+    "MIN_MARGE": 0,
+    "SLIJTAGE": 0.02,
+    "VERBRUIK_FACTOR": 1,
+    "PV_SCHAAL": 1,
+    "VOORSPELLING_VERTROUWEN": 1,
+    "TERUGLEVERKOSTEN": 0,
+    "VOORZICHTIG": 0,
+    "LADEN_AFBOUWEN_VANAF": 100
+  },
+  "strategie": "eigen_verbruik_zon"
+}

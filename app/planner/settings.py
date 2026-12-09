@@ -1,11 +1,19 @@
-"""The one place where adjusted settings are written, with a log of who changed what and why."""
+"""Settings: the household profile and the adjusted planner settings.
+
+The one place where both are checked and written, with a log of who changed what and why. Also the
+export/import format, which is what the example profiles in app/profiles use."""
 
 from __future__ import annotations
 
+import math
+import re
+from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
+from .config import TUNABLES, BatteryConfig, PlannerConfig, from_dict, to_dict
 from .shadow import KvRead, KvWrite
-from .timeutil import format_minute
+from .timeutil import format_minute, get_tz
 
 CONFIG_KEY = 'config'
 LOG_KEY = 'config_log'
@@ -41,3 +49,189 @@ def write_config(
         log.append({'t': format_minute(now_ms) + ':00Z', 'wie': who, 'waarom': why, 'wijzigingen': changes})
         kv_write(con, LOG_KEY, log[-LOG_ENTRIES:])
     return merged
+
+
+# ---------------------------------------------------------------------------
+# Household profile
+# ---------------------------------------------------------------------------
+PROFILE_KEY = 'planner_config'
+EXPORT_FORMAT = 1
+MAX_BATTERIES = 2  # the history keeps two battery columns
+NAME = re.compile(r'^[a-z0-9][a-z0-9-]{0,29}$')
+
+
+class Invalid(ValueError):
+    """A setting that cannot be accepted; the message is shown to the user (Dutch)."""
+
+
+# editable number fields of the profile: (low, high, label)
+PROFILE_NUMBERS: dict[str, tuple[float, float, str]] = {
+    'main_fuse_a': (6, 80, 'Hoofdzekering per fase (A)'),
+    'roof_tilt': (0, 90, 'Helling van de panelen (graden)'),
+    'roof_azimuth': (-180, 180, 'Richting van de panelen (0 = zuid, -90 = oost, 90 = west)'),
+    'hardware_min_pct': (0, 50, 'Ondergrens die de accu zelf bewaakt (%)'),
+    'soc_max_pct': (50, 100, 'Laden tot (%)'),
+    'vat': (0, 0.3, 'Btw (0,21 = 21%)'),
+    'feed_in_markup': (0, 0.2, 'Opslag van de leverancier per kWh (EUR)'),
+}
+PROFILE_FLAGS: dict[str, str] = {
+    'allow_selling': 'Ontladen naar het net toestaan (verkopen)',
+    'solar_per_quarter': 'Zonvoorspelling vloeiend per kwartier',
+}
+BATTERY_NUMBERS: dict[str, tuple[float, float, str]] = {
+    'min_pct': (0, 90, 'Reserve (%)'),
+    'capacity_kwh': (0.5, 100, 'Capaciteit (kWh)'),
+    'max_w': (100, 25000, 'Max vermogen (W)'),
+}
+
+
+def _checked_number(value: Any, low: float, high: float, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise Invalid(f'{label}: geen getal')
+    if not low <= value <= high:
+        raise Invalid(f'{label}: moet tussen {low:g} en {high:g} liggen')
+    return value
+
+
+def _checked_batteries(values: Any) -> tuple[BatteryConfig, ...]:
+    if not isinstance(values, list) or not 1 <= len(values) <= MAX_BATTERIES:
+        raise Invalid(f"Accu's: 1 tot {MAX_BATTERIES} accu's")
+    batteries = []
+    for b in values:
+        if not isinstance(b, dict) or not isinstance(b.get('name'), str) or not NAME.match(b['name']):
+            raise Invalid('Accu: de naam mag alleen kleine letters, cijfers en streepjes bevatten (zoals accu-1)')
+        numbers = {
+            k: _checked_number(b.get(k), low, high, f'{b["name"]}: {label}')
+            for k, (low, high, label) in BATTERY_NUMBERS.items()
+        }
+        batteries.append(BatteryConfig(name=b['name'], controlled=b.get('controlled') is not False, **numbers))
+    if len({b.name for b in batteries}) != len(batteries):
+        raise Invalid("Accu's: elke accu heeft een eigen naam nodig")
+    if not any(b.controlled for b in batteries):
+        raise Invalid("Accu's: minstens een accu moet meedoen in het plan")
+    return tuple(batteries)
+
+
+def checked_profile(current: PlannerConfig, changes: dict[str, Any]) -> PlannerConfig:
+    """The profile with the changes applied. Raises Invalid; fields that are not editable are ignored."""
+    values: dict[str, Any] = {}
+    for key, (low, high, label) in PROFILE_NUMBERS.items():
+        if key in changes:
+            values[key] = _checked_number(changes[key], low, high, label)
+    for key, label in PROFILE_FLAGS.items():
+        if key in changes:
+            if not isinstance(changes[key], bool):
+                raise Invalid(f'{label}: ja of nee')
+            values[key] = changes[key]
+    if 'timezone' in changes:
+        try:
+            get_tz(str(changes['timezone']))
+        except Exception:  # noqa: BLE001
+            raise Invalid('Tijdzone: onbekend (bijvoorbeeld Europe/Amsterdam)') from None
+        values['timezone'] = str(changes['timezone'])
+    if 'net_metering_until' in changes:
+        try:
+            moment = datetime.fromisoformat(str(changes['net_metering_until']))
+        except ValueError:
+            raise Invalid('Einde salderen: geen geldige datum') from None
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=get_tz(values.get('timezone', current.timezone)))
+        values['net_metering_until'] = moment.isoformat()
+    if 'batteries' in changes:
+        batteries = _checked_batteries(changes['batteries'])
+        values['batteries'] = batteries
+        # a battery keeps its history column; a new one takes the free column
+        names = [b.name for b in batteries]
+        columns = [n if n in names else '' for n in (*current.log_batteries, '', '')[:2]]
+        for name in sorted(n for n in names if n not in columns):
+            columns[columns.index('')] = name
+        values['log_batteries'] = tuple(columns)
+    profile = replace(current, **values)
+    for b in profile.batteries:
+        if b.min_pct >= profile.soc_max_pct:
+            raise Invalid(f'{b.name}: de reserve moet onder "laden tot" liggen')
+    return profile
+
+
+def read_profile(con: Any, kv_read: KvRead) -> PlannerConfig:
+    stored = kv_read(con, PROFILE_KEY)[0]
+    return from_dict(stored) if isinstance(stored, dict) and stored else PlannerConfig()
+
+
+def _log(con: Any, kv_read: KvRead, kv_write: KvWrite, who: str, why: str | None, changes: dict, now_ms: int) -> None:
+    log = kv_read(con, LOG_KEY)[0]
+    log = log if isinstance(log, list) else []
+    log.append({'t': format_minute(now_ms) + ':00Z', 'wie': who, 'waarom': why, 'wijzigingen': changes})
+    kv_write(con, LOG_KEY, log[-LOG_ENTRIES:])
+
+
+def write_profile(
+    con: Any, kv_read: KvRead, kv_write: KvWrite, changes: dict[str, Any], who: str, why: str | None, now_ms: int
+) -> PlannerConfig:
+    current = read_profile(con, kv_read)
+    profile = checked_profile(current, changes)
+    old, new = to_dict(current), to_dict(profile)
+    changed = {k: {'oud': old[k], 'nieuw': new[k]} for k in new if old.get(k) != new[k] and k != 'log_batteries'}
+    kv_write(con, PROFILE_KEY, new)
+    if changed:
+        _log(con, kv_read, kv_write, who, why, changed, now_ms)
+    return profile
+
+
+def checked_tunables(values: Any) -> dict[str, float]:
+    """Planner settings set by hand: known names, numbers, within their limits."""
+    if not isinstance(values, dict):
+        raise Invalid('Instellingen: geen object')
+    limits = {t.key: t for t in TUNABLES}
+    checked = {}
+    for key, value in values.items():
+        if key not in limits:
+            raise Invalid(f'{key}: onbekende instelling')
+        checked[key] = _checked_number(value, limits[key].low, limits[key].high, key)
+    return checked
+
+
+# ---------------------------------------------------------------------------
+# Screen, export and import
+# ---------------------------------------------------------------------------
+def _profile_export(profile: PlannerConfig) -> dict[str, Any]:
+    """The editable part of the profile: what the settings screen shows and an export holds."""
+    editable = ('timezone', 'net_metering_until', 'batteries', *PROFILE_NUMBERS, *PROFILE_FLAGS)
+    data = to_dict(profile)
+    return {key: data[key] for key in editable}
+
+
+def tunable_values(profile: PlannerConfig, config: Any) -> dict[str, float]:
+    """The planner settings in force: the profile with the adjusted settings on top."""
+    effective = profile.with_overrides(config if isinstance(config, dict) else None)
+    return {t.key: getattr(effective, t.attr) for t in TUNABLES}
+
+
+def profile_view(profile: PlannerConfig) -> dict[str, Any]:
+    return _profile_export(profile)
+
+
+def export(con: Any, kv_read: KvRead, strategy: str) -> dict[str, Any]:
+    """Everything needed to set up the same household elsewhere. No location, token, password or key."""
+    profile = read_profile(con, kv_read)
+    return {
+        'laadplanner_export': EXPORT_FORMAT,
+        'profiel': _profile_export(profile),
+        'instellingen': tunable_values(profile, kv_read(con, CONFIG_KEY)[0]),
+        'strategie': strategy,
+    }
+
+
+def import_(con: Any, kv_read: KvRead, kv_write: KvWrite, data: Any, who: str, why: str, now_ms: int) -> PlannerConfig:
+    """Replaces profile and planner settings by an export or an example profile. All or nothing."""
+    if not isinstance(data, dict) or data.get('laadplanner_export') != EXPORT_FORMAT:
+        raise Invalid('Dit is geen export van Laadplanner (of van een nieuwere versie)')
+    if not isinstance(data.get('profiel'), dict):
+        raise Invalid('De export bevat geen profiel')
+    tunables = checked_tunables(data.get('instellingen') or {})
+    checked_profile(read_profile(con, kv_read), data['profiel'])  # refuse before anything is written
+    in_force = tunable_values(read_profile(con, kv_read), kv_read(con, CONFIG_KEY)[0])
+    profile = write_profile(con, kv_read, kv_write, data['profiel'], who, why, now_ms)
+    if tunables:
+        write_config(con, kv_read, kv_write, tunables, who, why, now_ms, in_force)
+    return profile

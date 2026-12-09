@@ -367,6 +367,8 @@ def learn_efficiency(history: Sequence[Sequence], cfg: PlannerConfig) -> tuple[f
     capacity = {b.name: b.capacity_kwh for b in cfg.batteries}
     charged = discharged = delta = 0.0
     for name, (c_soc, c_in, c_out) in zip(cfg.log_batteries, _COLUMN_GROUPS, strict=True):
+        if name not in capacity:
+            continue  # a column without a battery in this household (it may still hold old data)
         rows = [r for r in history if r[c_soc] is not None and r[c_in] is not None and r[c_out] is not None]
         if len(rows) < 2:
             continue

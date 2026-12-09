@@ -5,6 +5,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+### Added
+- Tab *Instellingen*: edit the household profile (one or two batteries, fuse, panels, time zone, VAT, end of net
+  metering) and the planner settings, with checks on every value and a log of changes.
+- Export and import of all settings as one JSON file, without location or secrets.
+- Two example profiles: `referentiehuis` and `eenvoudig-huis` (`app/profiles/`).
+
+### Fixed
+- A household with one battery no longer fails on history that still holds a second battery.
+- Planner settings the old Homey script does not know are kept when it delivers its own.
+- Battery names that match nothing in the measurement give a clear "no plan" message.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added

@@ -224,6 +224,9 @@ def verwerk(p):
             if isinstance(eigen, dict) and isinstance(p['score'], dict):
                 samen = {**eigen, **p['score']}
                 p = {**p, 'score': {dag: samen[dag] for dag in sorted(samen)[-score_log.KEEP_DAYS:]}}
+        if isinstance(p.get('config'), dict):   # Homey kent alleen zijn eigen instellingen: de rest blijft staan
+            eigen = kv_lees(con, 'config')[0]
+            p = {**p, 'config': {**(eigen if isinstance(eigen, dict) else {}), **p['config']}}
         for k in ('status', 'score', 'week', 'week_log', 'config', 'profiel', 'model'):
             if p.get(k) is not None:
                 kv_zet(con, k, p[k])
@@ -451,6 +454,85 @@ def api_week():
             'kan_draaien': bool(WACHTWOORD) and not homey}
 
 
+# ---------------------------------------------------------------------
+# Instellingen: huishoudprofiel, planner-instellingen, export/import en voorbeeldprofielen
+# ---------------------------------------------------------------------
+PROFIELEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'profiles')
+
+
+def voorbeeldprofielen():
+    uit = {}
+    for bestand in sorted(os.listdir(PROFIELEN)) if os.path.isdir(PROFIELEN) else []:
+        if bestand.endswith('.json'):
+            with open(os.path.join(PROFIELEN, bestand), encoding='utf-8') as f:
+                uit[bestand[:-5]] = json.load(f)
+    return uit
+
+
+def api_instellingen():
+    with db() as con:
+        profiel = settings.read_profile(con, kv_lees)
+        waarden = settings.tunable_values(profiel, kv_lees(con, 'config')[0])
+        logboek, _ = kv_lees(con, settings.LOG_KEY, [])
+        strategie = control.read_state(con, kv_lees)['strategie']
+        bevestigd = bool(kv_lees(con, 'setup_klaar')[0])
+        stuurt = sturing_staat(con)['stuurt']
+        homey_leert = control.homey_owns_learning(con, kv_lees, int(time.time() * 1000))
+    veld = lambda grenzen: {k: {'min': v[0], 'max': v[1], 'label': v[2]} for k, v in grenzen.items()}  # noqa: E731
+    return {
+        'profiel': settings.profile_view(profiel),
+        'velden': {'getallen': veld(settings.PROFILE_NUMBERS), 'vinkjes': settings.PROFILE_FLAGS,
+                   'accu': veld(settings.BATTERY_NUMBERS), 'max_accus': settings.MAX_BATTERIES},
+        'instellingen': [{'naam': t.key, 'waarde': waarden[t.key], 'standaard': t.default, 'min': t.low, 'max': t.high}
+                         for t in settings.TUNABLES],
+        'strategie': strategie,
+        'voorbeelden': [{'id': k, 'naam': v.get('naam', k), 'beschrijving': v.get('beschrijving', '')}
+                        for k, v in voorbeeldprofielen().items()],
+        'logboek': (logboek or [])[-30:],
+        'kan_wijzigen': bool(WACHTWOORD),
+        'bevestigd': bevestigd,
+        'stuurt': stuurt,
+        'homey_leert': homey_leert,
+    }
+
+
+def api_export():
+    with db() as con:
+        return settings.export(con, kv_lees, control.read_state(con, kv_lees)['strategie'])
+
+
+def api_instellingen_zet(p):
+    """Wijzigen vanuit het dashboard: profiel, planner-instellingen, een import of een voorbeeldprofiel.
+    Alles of niets: bij een fout wordt er niets opgeslagen."""
+    nu_ms = int(time.time() * 1000)
+    with _lock, db() as con:
+        if 'voorbeeld' in p or 'importeer' in p:
+            if 'voorbeeld' in p:
+                data = voorbeeldprofielen().get(str(p['voorbeeld']))
+                if data is None:
+                    raise settings.Invalid('onbekend voorbeeldprofiel')
+                waarom = f'voorbeeldprofiel {p["voorbeeld"]}'
+            else:
+                data, waarom = p['importeer'], 'import'
+            settings.import_(con, kv_lees, kv_zet, data, 'handmatig', waarom, nu_ms)
+            if data.get('strategie') in control.STRATEGIES:
+                control.set_state(con, kv_lees, kv_zet, {'strategie': data['strategie']}, 'dashboard')
+        else:
+            if not any(k in p for k in ('profiel', 'instellingen', 'bevestigd')):
+                raise settings.Invalid('geef profiel of instellingen')
+            waarden = settings.checked_tunables(p.get('instellingen') or {})
+            profiel = settings.read_profile(con, kv_lees)
+            geldend = settings.tunable_values(profiel, kv_lees(con, 'config')[0])
+            if isinstance(p.get('profiel'), dict):
+                settings.write_profile(con, kv_lees, kv_zet, p['profiel'], 'handmatig', None, nu_ms)
+            if waarden:
+                settings.write_config(con, kv_lees, kv_zet, waarden, 'handmatig', None, nu_ms, geldend)
+        kv_zet(con, 'setup_klaar', True)
+        kv_zet(con, 'control_pending', True)   # de koppeling krijgt bij de volgende status een nieuw plan
+    log.info('instellingen gewijzigd vanuit het dashboard')
+    return api_instellingen()
+
+
 def api_weekcontrole(_p):
     """De weekcontrole nu draaien, vanuit het dashboard."""
     return {'week': weekcontrole(handmatig=True)}
@@ -594,6 +676,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_week())
             if u.path == '/api/model':
                 return self.stuur(200, api_model())
+            if u.path == '/api/instellingen':
+                return self.stuur(200, api_instellingen())
+            if u.path == '/api/instellingen/export':
+                return self.stuur(200, api_export())
             if u.path == '/api/sturing':
                 return self.stuur(200, api_sturing())
             if u.path == '/api/schaduw':
@@ -670,14 +756,15 @@ class Handler(BaseHTTPRequestHandler):
             return None
         try:
             return self.stuur(200, functie(p))
-        except control.BadRequest as e:
+        except (control.BadRequest, settings.Invalid) as e:
             return self.fout(400, str(e))
         except Exception:  # noqa: BLE001
             log.exception('actie vanuit het dashboard mislukt')
             return self.fout(500, 'interne fout, zie het log van de container')
 
 
-DASHBOARD_ACTIES = {'/api/sturing': api_sturing_zet, '/api/weekcontrole': api_weekcontrole}
+DASHBOARD_ACTIES = {'/api/sturing': api_sturing_zet, '/api/weekcontrole': api_weekcontrole,
+                    '/api/instellingen': api_instellingen_zet}
 
 
 if __name__ == '__main__':
