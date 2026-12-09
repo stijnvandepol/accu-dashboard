@@ -12,12 +12,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Logging with time and level (`DASHBOARD_LOGNIVEAU`).
 - Option `VOORSPELLING_VERTROUWEN` (0.5–1, default 1 = off): pulls predicted prices towards their mean, so the plan
   bets less on predicted peaks. Comparison with other planners in `docs/planner-comparison.md`.
+- Planner options, all off by default: `TERUGLEVERKOSTEN` (supplier's charge per exported kWh after net metering
+  ends), `VOORZICHTIG` (weight of a pessimistic scenario with less sun and more consumption) and
+  `LADEN_AFBOUWEN_VANAF` (charge power drops when nearly full). See `docs/planner-comparison.md`.
 
 ### Changed
 - After a failure a source waits before trying again (5, 10, 20, 40, then 60 minutes) instead of every quarter.
 - Error responses are short; details go to the container log instead of to the client.
 
 ### Fixed
+- A household profile with a field that no longer exists still loads.
 - Settings missing from Homey's packet keep the value from the household profile instead of the default.
 - A `Content-Length` that is not a number gives 400 instead of a dropped connection.
 
