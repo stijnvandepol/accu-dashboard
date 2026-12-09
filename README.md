@@ -8,37 +8,19 @@ en eens per uur de historie van de afgelopen 10 dagen. Het dashboard bewaart all
 
 ## Neerzetten op de Synology
 
-### Route A: de NAS bouwt de image zelf (geen GitHub nodig)
-
-1. Kopieer de hele repo-map (met `Dockerfile`, `app/` en `docker-compose.yml`) naar `/volume1/docker/accu-dashboard`.
-2. Maak daar een `.env` aan (zie `.env.example`) en vul `DASHBOARD_TOKEN` in.
-3. Via SSH in die map:
-   ```
-   sudo docker compose up -d --build
-   ```
-   Of in Container Manager: Project, Aanmaken, die map kiezen; hij bouwt dan vanuit de `Dockerfile`.
-4. Open `http://<ip-van-de-nas>:8095`.
-
-Bijwerken: nieuwe bestanden erover kopiëren en opnieuw `sudo docker compose up -d --build`.
-
-### Route B: image uit GitHub (ghcr.io)
-
-GitHub bouwt de image bij elke push naar `main` (amd64 en arm64): `ghcr.io/stijnvandepol/accu-dashboard`.
-Daarvoor moet de repo op GitHub staan. Is hij privé, dan moet de NAS eenmalig inloggen:
+GitHub bouwt de image bij elke wijziging op `main` en zet hem in je registry: `ghcr.io/stijnvandepol/accu-dashboard`.
+De repo en de image zijn privé, dus de NAS moet eenmalig inloggen.
 
 1. Maak op GitHub een token aan (Settings, Developer settings, Personal access tokens, Tokens (classic))
    met alleen het recht `read:packages`.
-2. Log op de NAS eenmalig in via SSH: `sudo docker login ghcr.io -u stijnvandepol` en plak het token als wachtwoord.
-3. Zet alleen `docker-compose.yml` en `.env` in `/volume1/docker/accu-dashboard`.
-4. Start: `sudo docker compose pull && sudo docker compose up -d`.
-
-### De map `data`
-
-De container draait zonder extra rechten (`cap_drop: ALL`), dus ook root in de container mag alleen schrijven
-in een map die van root is of waar iedereen mag schrijven. Laat `./data` daarom door Docker aanmaken
-(gebeurt vanzelf bij de eerste start), of maak hem via SSH: `sudo mkdir data`.
-Heb je de map in File Station gemaakt en start de container met een databasefout, dan:
-`sudo chown root:root data`, of zet in `docker-compose.yml` bij `user:` de uid:gid van de eigenaar.
+2. Log op de NAS eenmalig in via SSH:
+   ```
+   sudo docker login ghcr.io -u stijnvandepol
+   ```
+   en plak het token als wachtwoord.
+3. Zet `docker-compose.yml` en een `.env` (zie `.env.example`) in `/volume1/docker/accu-dashboard`.
+4. Start: Container Manager, Project, Aanmaken, die map kiezen. Of via SSH: `sudo docker compose up -d`.
+5. Open `http://<ip-van-de-nas>:8095`.
 
 Poort 8095 bezet? Pas dan in `docker-compose.yml` het eerste getal aan (bijvoorbeeld `"8096:8080"`).
 
@@ -68,7 +50,7 @@ Elke grafiek heeft een knop **Tabel** met dezelfde getallen.
 ## Beheer
 
 - Data staat in `./data/accu.db`. Neem die map mee in je backup.
-- Bijwerken: route A `docker compose up -d --build`, route B `docker compose pull && docker compose up -d`.
+- Bijwerken: `docker compose pull && docker compose up -d`.
 - Alleen voor je thuisnetwerk bedoeld: lezen kan zonder inlog. Wil je het later buitenshuis openen,
   zet er dan Cloudflare Access voor, net als bij je andere diensten.
 - Een nieuw token: pas `.env` en `DASHBOARD_TOKEN` in de Laadplanner allebei aan en herstart de container.

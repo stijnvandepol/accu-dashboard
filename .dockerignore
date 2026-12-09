@@ -1,8 +1,0 @@
-.git
-.github
-data/
-.env
-**/__pycache__
-**/*.pyc
-**/*.db
-**/*.db-*

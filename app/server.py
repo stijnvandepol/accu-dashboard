@@ -288,6 +288,7 @@ def api_nu():
         score, _ = kv_lees(con, 'score', {})
         model, _ = kv_lees(con, 'model')
         vandaag = lokale_dag(datetime.now(timezone.utc))
+        van, _tot = dag_grenzen(vandaag)
         # de laatste 12 uur aan metingen, voor de grafiek naast het plan
         sinds = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime('%Y-%m-%dT%H:%M')
         rijen = met_verbruik(con.execute('SELECT * FROM kwartier WHERE t >= ? ORDER BY t', (sinds,)).fetchall())
@@ -350,7 +351,6 @@ MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=ut
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'AccuDashboard/1.0'
-    timeout = 30  # trage of halve verbindingen niet eeuwig openhouden
 
     def log_message(self, fmt, *args):
         if os.environ.get('DASHBOARD_LOG'):
@@ -396,10 +396,7 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.headers.get('Authorization', '')
         if not TOKEN or not hmac.compare_digest(auth.encode(), ('Bearer ' + TOKEN).encode()):
             return self.stuur(401, {'fout': 'token klopt niet'})
-        try:
-            lengte = int(self.headers.get('Content-Length') or 0)
-        except ValueError:
-            lengte = 0
+        lengte = int(self.headers.get('Content-Length') or 0)
         if lengte <= 0 or lengte > MAX_BODY:
             return self.stuur(413, {'fout': 'te groot of leeg'})
         try:
