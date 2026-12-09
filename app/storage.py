@@ -1,6 +1,7 @@
 """The SQLite database (quarter readings, forecasts, key-value store) and the time helpers on top of it."""
 
 import json
+import logging
 import math
 import os
 import sqlite3
@@ -10,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 
 import conf
 from planner import shadow
+
+log = logging.getLogger('laadplanner')
 
 KWARTIER_VELDEN = ['prijs', 'net_w', 'pv_w', 'soc1', 'soc2', 'w1', 'w2',
                    'afn', 'ter', 'in1', 'uit1', 'in2', 'uit2', 'actie', 'temp']
@@ -30,28 +33,77 @@ def db():
     finally:
         con.close()
 
+SCHEMA = """
+    CREATE TABLE IF NOT EXISTS kwartier (
+        t TEXT PRIMARY KEY,
+        prijs REAL, net_w REAL, pv_w REAL,
+        soc1 REAL, soc2 REAL, w1 REAL, w2 REAL,
+        afn REAL, ter REAL, in1 REAL, uit1 REAL, in2 REAL, uit2 REAL,
+        actie TEXT, temp REAL
+    );
+    -- voorspelling zoals gemaakt bij het eerste plan van een dag (dag = lokale datum)
+    CREATE TABLE IF NOT EXISTS voorspelling (
+        dag TEXT, t TEXT,
+        actie TEXT, accu_w REAL, soc REAL, prijs REAL,
+        verbruik_w REAL, pv_w REAL, vsp INTEGER,
+        PRIMARY KEY (dag, t)
+    );
+    CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT, t TEXT);
+"""
+
+# Schema changes after the first release, in order: (version, function(connection)).
+# Version 1 is the schema of release 0.7.0 (SCHEMA above); an existing database is only stamped with it.
+# A change is never edited afterwards: add a new version. The version lives in PRAGMA user_version.
+MIGRATIONS = []
+
+
+def schema_version():
+    return MIGRATIONS[-1][0] if MIGRATIONS else 1
+
+
+def _backup(old_version):
+    """A copy of the database next to it before it is changed: accu.db.bak-v<old version>. Only once per version."""
+    target = f'{conf.DB_PAD}.bak-v{old_version}'
+    if os.path.exists(target):
+        return
+    source = sqlite3.connect(conf.DB_PAD)
+    copy = sqlite3.connect(target)
+    try:
+        source.backup(copy)
+    finally:
+        copy.close()
+        source.close()
+    log.info('back-up van de database v%s gemaakt: %s', old_version, target)
+
+
 def init_db():
+    """Creates the database or brings an existing one to the current schema. Never loses data: an existing database
+    is copied first when a migration is going to run."""
     os.makedirs(os.path.dirname(conf.DB_PAD) or '.', exist_ok=True)
     with db() as con:
-        con.executescript('''
-            PRAGMA journal_mode = WAL;
-            CREATE TABLE IF NOT EXISTS kwartier (
-                t TEXT PRIMARY KEY,
-                prijs REAL, net_w REAL, pv_w REAL,
-                soc1 REAL, soc2 REAL, w1 REAL, w2 REAL,
-                afn REAL, ter REAL, in1 REAL, uit1 REAL, in2 REAL, uit2 REAL,
-                actie TEXT, temp REAL
-            );
-            -- voorspelling zoals gemaakt bij het eerste plan van een dag (dag = lokale datum)
-            CREATE TABLE IF NOT EXISTS voorspelling (
-                dag TEXT, t TEXT,
-                actie TEXT, accu_w REAL, soc REAL, prijs REAL,
-                verbruik_w REAL, pv_w REAL, vsp INTEGER,
-                PRIMARY KEY (dag, t)
-            );
-            CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT, t TEXT);
-        ''')
+        version = con.execute('PRAGMA user_version').fetchone()[0]
+        existing = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'kwartier'").fetchone() is not None
+    if version > schema_version():
+        raise RuntimeError(
+            f'de database hoort bij een nieuwere versie van Laadplanner '
+            f'(schema {version}, deze versie kent {schema_version()})'
+        )
+    pending = [(v, fn) for v, fn in MIGRATIONS if v > max(version, 1)]
+    if existing and pending:
+        _backup(version)
+    with db() as con:
+        con.execute('PRAGMA journal_mode = WAL')
+        con.executescript(SCHEMA)
         shadow.init(con)
+        if version < 1:
+            con.execute('PRAGMA user_version = 1')
+    for v, fn in pending:
+        with db() as con:   # one transaction per version: a failed migration changes nothing
+            con.execute('BEGIN')   # explicit: Python does not open one before DDL
+            fn(con)
+            con.execute(f'PRAGMA user_version = {v}')
+        log.info('database naar schema %s gebracht', v)
+
 
 def kv_zet(con, k, v):
     con.execute('INSERT INTO kv (k, v, t) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, t = excluded.t',
