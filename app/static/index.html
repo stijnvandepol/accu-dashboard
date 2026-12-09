@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thuisaccu's</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='4' width='11' height='8' rx='1.5' fill='%23257de0'/%3E%3Crect x='13' y='6.5' width='1.5' height='3' rx='.5' fill='%23257de0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="viz-root">
+  <header class="kop">
+    <div class="kop-links">
+      <h1>Thuisaccu's</h1>
+      <span class="status" id="status" role="status">laden...</span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Weergave">
+      <button role="tab" data-tab="nu" aria-selected="true">Nu</button>
+      <button role="tab" data-tab="dag" aria-selected="false">Dag</button>
+      <button role="tab" data-tab="week" aria-selected="false">Week</button>
+      <button role="tab" data-tab="model" aria-selected="false">Model</button>
+    </nav>
+  </header>
+
+  <div id="melding" class="melding" hidden></div>
+
+  <main>
+    <!-- NU -->
+    <section id="tab-nu" class="tab" role="tabpanel">
+      <div class="hero-rij">
+        <div class="hero">
+          <div class="hero-label">Accu's samen</div>
+          <div class="hero-waarde" id="hero-soc">-</div>
+          <div class="hero-sub" id="hero-sub"></div>
+        </div>
+        <div class="tegels" id="tegels-nu"></div>
+      </div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Prijs en plan</h2><span class="kaart-sub" id="plan-sub"></span></div>
+        <div class="grafiek" id="g-plan-prijs"></div>
+      </div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Accu-inhoud volgens plan</h2><span class="kaart-sub">gemeten (afgelopen 12 uur) en gepland</span></div>
+        <div class="grafiek" id="g-plan-soc"></div>
+      </div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Verbruik en zon</h2><span class="kaart-sub">voorspelling per kwartier</span></div>
+        <div class="grafiek" id="g-plan-energie"></div>
+      </div>
+    </section>
+
+    <!-- DAG -->
+    <section id="tab-dag" class="tab" role="tabpanel" hidden>
+      <div class="filters">
+        <button class="knop" id="dag-terug" aria-label="Vorige dag">&#8249;</button>
+        <input type="date" id="dag-datum" aria-label="Datum">
+        <button class="knop" id="dag-vooruit" aria-label="Volgende dag">&#8250;</button>
+        <button class="knop" id="dag-vandaag">Vandaag</button>
+        <span class="kaart-sub" id="dag-bron"></span>
+      </div>
+      <div class="tegels tegels-breed" id="tegels-dag"></div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Verbruik</h2><span class="kaart-sub">werkelijk tegenover voorspeld</span></div>
+        <div class="grafiek" id="g-dag-verbruik"></div>
+      </div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Accu-inhoud</h2><span class="kaart-sub">werkelijk tegenover gepland</span></div>
+        <div class="grafiek" id="g-dag-soc"></div>
+      </div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Prijs en wat de accu's deden</h2></div>
+        <div class="grafiek" id="g-dag-prijs"></div>
+      </div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Zon</h2><span class="kaart-sub">werkelijk tegenover voorspeld</span></div>
+        <div class="grafiek" id="g-dag-zon"></div>
+      </div>
+    </section>
+
+    <!-- WEEK -->
+    <section id="tab-week" class="tab" role="tabpanel" hidden>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Komende 7 dagen</h2><span class="kaart-sub" id="week-bron"></span></div>
+        <div class="tegels tegels-breed" id="tegels-week"></div>
+        <div class="grafiek" id="g-week-kosten"></div>
+        <div class="tabel-wrap" id="t-week"></div>
+      </div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Terugblik</h2><span class="kaart-sub" id="terug-sub"></span></div>
+        <p class="tekst" id="terug-tekst"></p>
+        <div class="tegels tegels-breed" id="tegels-terug"></div>
+        <h3>Verbruik per dag</h3>
+        <div class="grafiek" id="g-terug-verbruik"></div>
+        <h3>Bespaard per dag</h3>
+        <div class="grafiek" id="g-terug-besparing"></div>
+      </div>
+    </section>
+
+    <!-- MODEL -->
+    <section id="tab-model" class="tab" role="tabpanel" hidden>
+      <div class="tegels tegels-breed" id="tegels-model"></div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Verbruikspatroon</h2><span class="kaart-sub">geleerd uit de metingen, gemiddeld per uur</span></div>
+        <div class="grafiek" id="g-profiel"></div>
+      </div>
+      <div class="kaart">
+        <div class="kaart-kop"><h2>Instellingen</h2><span class="kaart-sub">bijgesteld door de wekelijkse controle, binnen vaste grenzen</span></div>
+        <p class="tekst" id="model-waarom"></p>
+        <div class="tabel-wrap" id="t-config"></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+</div>
+<script src="grafiek.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
