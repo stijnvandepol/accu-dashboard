@@ -339,7 +339,12 @@
       { label: 'Zelfde plan (7 dagen)', waarde: week.plan_match_pct != null ? nl(week.plan_match_pct, 1) + '%' : '-', delta: 'kwartieren in het hele plan met dezelfde actie' },
     ]);
     const lijst = d.differences || [];
-    $('schaduw-uitleg').textContent = lijst.length ? 'Laatste kwartieren waarin de besluiten verschilden:' : 'Geen verschillen of fouten gevonden.';
+    // bronnen die nu niet bereikbaar zijn (prijzen, voorspelling, zon): de container plant dan met oude gegevens
+    const NAMEN = { frank: 'prijzen (Frank Energie)', epexpredictor: 'prijsvoorspelling', 'open-meteo': 'zonvoorspelling' };
+    const storingen = Object.entries(d.sources || {}).filter(([, b]) => b.failures).map(([naam, b]) =>
+      (NAMEN[naam] || naam) + ' niet bereikbaar' + (b.ok_at ? ', laatst gelukt ' + G.fDag.format(new Date(b.ok_at)) + ' ' + fTijd.format(new Date(b.ok_at)) : ''));
+    $('schaduw-uitleg').textContent = (storingen.length ? 'Let op: ' + storingen.join('; ') + '. ' : '') +
+      (lijst.length ? 'Laatste kwartieren waarin de besluiten verschilden:' : 'Geen verschillen of fouten gevonden.');
     const rijen = lijst.map(v => [
       G.fDag.format(new Date(tijdVan(v.quarter))) + ' ' + fTijd.format(new Date(tijdVan(v.quarter))), v.homey_action || '-', v.planner_action || '-',
       v.error ? 'geen plan: ' + v.error : (v.plan_match_pct != null ? nl(v.plan_match_pct, 1) + '% van het plan gelijk' : '-')]);

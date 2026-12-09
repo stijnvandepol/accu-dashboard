@@ -5,6 +5,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `/health` reports how long ago Homey last sent data, the state of the price and weather sources and the latest
+  shadow plan; `status` is `waarschuwing` when something needs attention (HTTP stays 200 while the database works).
+- The shadow mode card shows when a price or weather source is unreachable.
+- Logging with time and level (`DASHBOARD_LOGNIVEAU`).
+
+### Changed
+- After a failure a source waits before trying again (5, 10, 20, 40, then 60 minutes) instead of every quarter.
+- Error responses are short; details go to the container log instead of to the client.
+
+### Fixed
+- A `Content-Length` that is not a number gives 400 instead of a dropped connection.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
