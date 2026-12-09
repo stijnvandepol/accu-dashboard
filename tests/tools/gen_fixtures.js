@@ -7,7 +7,10 @@ const fs = require('fs');
 const path = require('path');
 const BRON = process.argv[2];
 const UIT = process.argv[3];
-const code = fs.readFileSync(BRON, 'utf8').replace(/const DASHBOARD_URL = '[^']*';/, "const DASHBOARD_URL = '';");
+// INGEST_UIT=<map>: vang ook het pakket op dat de planner naar het dashboard stuurt (voor de schaduwmodus)
+const INGEST_UIT = process.env.INGEST_UIT;
+const code = fs.readFileSync(BRON, 'utf8').replace(/const DASHBOARD_URL = '[^']*';/,
+  INGEST_UIT ? "const DASHBOARD_URL = 'http://vang/api/ingest';" : "const DASHBOARD_URL = '';");
 
 const V1 = 'homey-id-venus1', V2 = 'homey-id-venus2';
 const P1 = 'homey-id-p1', PVG = 'homey-id-pv-garage', PVH = 'homey-id-pv-huis';
@@ -81,6 +84,11 @@ async function draai(sc) {
   const antwoorden = {};
   const fetch = async (url, opt) => {
     let body;
+    if (INGEST_UIT && url.includes('/api/ingest')) {
+      fs.mkdirSync(INGEST_UIT, { recursive: true });
+      fs.writeFileSync(path.join(INGEST_UIT, sc.naam + '.json'), opt.body);
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
     if (url.includes('frankenergie')) {
       const dag = JSON.parse(opt.body).query.match(/date: "([^"]+)"/)[1];
       body = { data: { marketPrices: { electricityPrices: frankDag(dag, sc.schaal, sc.piek) } } };
