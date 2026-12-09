@@ -44,6 +44,7 @@ const BATTERIES = [
   { name: 'accu-1', id: 'homey-id-venus1', driver: 'marstek_venus', min: 30 },   // reserve for the backup output
   { name: 'accu-2', id: 'homey-id-venus2', driver: 'marstek_venus', min: 12 },
 ];
+// Another kind of battery: { name: 'accu-1', id: '...', driver: 'homey_target_power', min: 10, maxW: 2200 }
 
 // safety (always applies, also when the container says otherwise)
 const PHASE_MAX_A = 25 * 0.9;        // main fuse 3x25 A with 10% margin
@@ -69,10 +70,28 @@ const DRIVERS = {
     // in passive mode a negative power means charging (tested 8 Dec 2026)
     power: (id, w) => card(id, 'marstek_passive_mode', { power: -w, seconds: COMMAND_SECONDS }),
   },
+  // Any battery whose Homey app has Homey's standard capabilities for power control (Homey 12.13 or newer; among
+  // others Sessy and the AECC plug-in batteries): target_power in W, + = charging, - = discharging, and
+  // target_power_mode, 'homey' = Homey decides, 'device' = the battery's own logic (zero on the meter).
+  // Written from Homey's documentation, NOT TESTED ON A DEVICE: run it with LIVE = false first and check the
+  // direction with a small power. Mind: a target power has no end time. If this script stops running, the battery
+  // keeps its last power until you or its app change the mode; the Marstek driver falls back by itself.
+  // Set maxW per battery in BATTERIES when it differs. Temperature and silence are only known if the app has them.
+  homey_target_power: {
+    maxW: 2200,
+    read: c => ({
+      soc: val(c, 'measure_battery'), w: val(c, 'measure_power'), noodstroom_w: null,
+      temp: val(c, 'measure_temperature'), stil_s: null,
+      geladen_kwh: val(c, 'meter_power.charged') != null ? val(c, 'meter_power.charged') : val(c, 'meter_power.imported'),
+      ontladen_kwh: val(c, 'meter_power.discharged') != null ? val(c, 'meter_power.discharged') : val(c, 'meter_power.exported'),
+    }),
+    auto: id => setCap(id, 'target_power_mode', 'device'),
+    power: async (id, w) => { await setCap(id, 'target_power_mode', 'homey'); await setCap(id, 'target_power', w); },
+  },
 };
 
 // ---------- helpers ----------
-const VERSION = 'homeyscript 1.1';
+const VERSION = 'homeyscript 1.2';
 const PROTOCOL = 1;
 const ACTIONS = ['AUTO', 'VASTHOUDEN', 'LADEN', 'ONTLADEN'];
 const OVERRIDE_ACTIONS = ['AUTO', 'VASTHOUDEN', 'LADEN'];
@@ -87,6 +106,12 @@ async function card(id, name, args) {
   const o = { uri: 'homey:device:' + id, id: 'homey:device:' + id + ':' + name, args: args || {} };
   try { return await Homey.flow.runFlowCardAction(o); }
   catch (e) { await wait(2000); return await Homey.flow.runFlowCardAction(o); }
+}
+// Set a capability of a device; on a connection error try once more.
+async function setCap(id, capability, value) {
+  const o = { deviceId: id, capabilityId: capability, value };
+  try { return await Homey.devices.setCapabilityValue(o); }
+  catch (e) { await wait(2000); return await Homey.devices.setCapabilityValue(o); }
 }
 // Record an error or warning and post it on the Homey timeline (the same text at most once per 6 hours).
 const report = text => {
@@ -130,7 +155,7 @@ const solarCaps = await Promise.all(SOLAR.map(s => caps(s.id)));
 let previous = global.get('laadplan_actie');
 previous = previous && typeof previous === 'object' ? { ...previous } : {};
 for (const b of BATTERIES) {
-  b.api = DRIVERS[b.driver];
+  b.api = Object.assign({}, DRIVERS[b.driver], b.maxW ? { maxW: b.maxW } : {});
   b.now = b.api.read(await caps(b.id));
   b.previous = previous[b.name] || previous[b.id] || null;   // the old Laadplanner script stored by device id
 }

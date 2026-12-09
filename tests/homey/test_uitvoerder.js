@@ -31,7 +31,7 @@ const tests = {
     const b = r.request.body;
     assert.strictEqual(r.request.url, 'http://container/api/v1/stap');
     assert.strictEqual(r.request.headers.Authorization, 'Bearer test');
-    assert.deepStrictEqual([b.v, b.kwartier, b.koppeling, b.historie], [1, QUARTER, 'homeyscript 1.1', null]);
+    assert.deepStrictEqual([b.v, b.kwartier, b.koppeling, b.historie], [1, QUARTER, 'homeyscript 1.2', null]);
     assert.deepStrictEqual(b.meting.meter, { net_w: 800, afname_kwh: 21400.5, teruglevering_kwh: null, fasen_a: [1, 1, 1] });
     assert.deepStrictEqual(b.meting.zon, [{ naam: 'zon-garage', w: 240 }, { naam: 'zon-huis', w: null }]);
     assert.deepStrictEqual(b.meting.accus.map(a => a.naam), ['accu-1', 'accu-2']);
@@ -53,6 +53,30 @@ const tests = {
     assert.deepStrictEqual(cardsOf(r), ['venus1 passive_mode -2500', 'venus2 auto_mode'], 'advice never changes the commands');
     r = await runLink({ devices: devices(), fetch: down, nowMs: NOW, store: { laadplan_adviezen: [preheat] } });
     assert.deepStrictEqual(r.store.laadplan_adviezen, [], 'no container: no advice left behind');
+  },
+  async 'second driver: a battery with Homey target power'() {
+    const S = 'homey-id-sessy';
+    const batteries = "[{ name: 'accu-1', id: 'homey-id-sessy', driver: 'homey_target_power', min: 10, maxW: 1700 }]";
+    const home = soc => ({ ...devices(), [S]: { measure_battery: soc, measure_power: -300, 'meter_power.charged': 12.5, 'meter_power.discharged': 9 } });
+    const sets = r => r.sets.map(x => x.deviceId.replace('homey-id-', '') + ' ' + x.capabilityId + ' ' + x.value);
+    let r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'LADEN', 2500)])), nowMs: NOW, batteries });
+    assert.deepStrictEqual(r.request.body.meting.accus, [{ naam: 'accu-1', soc: 50, w: -300, noodstroom_w: null, temp: null, stil_s: null, geladen_kwh: 12.5, ontladen_kwh: 9, laatste_opdracht: null }]);
+    assert.deepStrictEqual(sets(r), ['sessy target_power_mode homey', 'sessy target_power 1700'], 'charging is positive, capped at maxW');
+    assert.deepStrictEqual(r.cards.filter(c => c.id.includes('marstek')), []);
+    r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'ONTLADEN', 800)])), nowMs: NOW, batteries });
+    assert.deepStrictEqual(sets(r), ['sessy target_power_mode homey', 'sessy target_power -800'], 'discharging is negative');
+    r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'VASTHOUDEN')])), nowMs: NOW, batteries });
+    assert.deepStrictEqual(sets(r), ['sessy target_power_mode homey', 'sessy target_power 0']);
+    r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'AUTO')])), nowMs: NOW, batteries, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
+    assert.deepStrictEqual(sets(r), ['sessy target_power_mode device'], 'AUTO hands control back to the battery');
+    r = await runLink({ devices: home(9), fetch: ok(answer([command('accu-1', 'ONTLADEN', 800)])), nowMs: NOW, batteries });
+    assert.deepStrictEqual(sets(r), ['sessy target_power_mode homey', 'sessy target_power 0'], 'the reserve still wins');
+    r = await runLink({ devices: home(50), fetch: down, nowMs: NOW, batteries, store: { laadplan_actie: { 'accu-1': 'LADEN' } } });
+    assert.deepStrictEqual(sets(r), ['sessy target_power_mode device'], 'no container and no stored plan: back to its own logic');
+    r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'LADEN', 2500)])), nowMs: NOW, batteries, failing: [S] });
+    assert.ok(r.summary.includes('accu-1 MISLUKT'));
+    r = await runLink({ devices: home(50), fetch: ok(answer([command('accu-1', 'LADEN', 2500)])), nowMs: NOW, batteries, live: false });
+    assert.deepStrictEqual(sets(r), [], 'trial mode touches nothing');
   },
   async 'sends the history once an hour'() {
     const r = await runLink({ devices: devices(), fetch: ok(normal), nowMs: Date.parse('2026-12-09T09:05:00Z'), store: { accu_log: [[1]] } });
