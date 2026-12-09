@@ -2,6 +2,9 @@
 and solar irradiance (Open-Meteo). Every source caches its answer; on a network error the cache is used.
 
 The caller supplies a Cache: get(key) -> value or None, and set(key, value).
+
+After a failure a source waits before it tries again (5, 10, 20, 40, then every 60 minutes), so an outage does not
+cause a request every quarter. The state per source is kept under STATUS_KEY for the dashboard and /health.
 """
 
 from __future__ import annotations
@@ -10,6 +13,8 @@ import json
 import logging
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
+from functools import partial
 from typing import Any, Protocol
 
 from .config import PlannerConfig
@@ -31,6 +36,9 @@ EPEX_REFRESH_MS = HOUR_MS
 EPEX_MAX_AGE_MS = 12 * HOUR_MS
 OPEN_METEO_URL = 'https://api.open-meteo.com/v1/forecast'
 IRRADIANCE_REFRESH_MS = 3 * HOUR_MS
+BACKOFF_FIRST_MS = 5 * 60_000
+BACKOFF_MAX_MS = HOUR_MS
+STATUS_KEY = 'source_status'
 
 
 class Cache(Protocol):
@@ -49,6 +57,37 @@ def _get_json(url: str) -> Any:
         return json.load(response)
 
 
+class SourceUnavailable(Exception):
+    """The source failed just now, or is still waiting after an earlier failure."""
+
+
+def _fetch[T](name: str, now_ms: int, cache: Cache, request: Callable[[], T]) -> T:
+    """Runs one request for a source with a waiting time after failures, and records the outcome."""
+    status: dict[str, dict] = cache.get(STATUS_KEY) or {}
+    state = status.get(name) or {}
+    if state.get('retry_at', 0) > now_ms:
+        raise SourceUnavailable(name)
+    try:
+        result = request()
+    except Exception as e:  # noqa: BLE001  network, HTTP and parse errors all mean: not available
+        failures = state.get('failures', 0) + 1
+        wait_ms = min(BACKOFF_MAX_MS, BACKOFF_FIRST_MS * 2 ** (failures - 1))
+        status[name] = {
+            'ok_at': state.get('ok_at'),
+            'failures': failures,
+            'retry_at': now_ms + wait_ms,
+            'error': f'{type(e).__name__}: {e}'[:200],
+        }
+        cache.set(STATUS_KEY, status)
+        log.warning(
+            '%s niet bereikbaar (%d keer), volgende poging over %d min: %s', name, failures, wait_ms // 60_000, e
+        )
+        raise SourceUnavailable(name) from e
+    status[name] = {'ok_at': now_ms, 'failures': 0}
+    cache.set(STATUS_KEY, status)
+    return result
+
+
 def frank_prices(now_ms: int, cfg: PlannerConfig, cache: Cache) -> list[QuarterPrice]:
     """Quarter prices for today and, after 13:00 local time, tomorrow. A complete day is cached for good."""
     tz = get_tz(cfg.timezone)
@@ -61,12 +100,12 @@ def frank_prices(now_ms: int, cfg: PlannerConfig, cache: Cache) -> list[QuarterP
             if day == tomorrow and local_hour(now_ms, tz) < TOMORROW_AFTER_HOUR:
                 continue
             try:
-                answer = _post_json(FRANK_URL, {'query': FRANK_QUERY % day})
-                fetched = (((answer.get('data') or {}).get('marketPrices') or {}).get('electricityPrices')) or []
-                if fetched:
-                    prices = days[day] = fetched
-            except Exception as e:  # noqa: BLE001  any failure: use what is cached
-                log.warning('prijzen ophalen mislukt voor %s: %s', day, e)
+                answer = _fetch('frank', now_ms, cache, partial(_post_json, FRANK_URL, {'query': FRANK_QUERY % day}))
+            except SourceUnavailable:
+                answer = {}  # use what is cached
+            fetched = (((answer.get('data') or {}).get('marketPrices') or {}).get('electricityPrices')) or []
+            if fetched:
+                prices = days[day] = fetched
         if isinstance(prices, list):
             raw += prices
     cache.set('source_prices', {day: p for day, p in days.items() if day >= today})
@@ -83,12 +122,12 @@ def price_forecast(now_ms: int, cache: Cache) -> list[tuple[int, float]] | None:
     cached = cache.get('source_forecast')
     if not cached or now_ms - cached['t'] > EPEX_REFRESH_MS:
         try:
-            answer = _get_json(EPEX_URL)
-            if isinstance(answer.get('prices'), list) and answer['prices']:
-                cached = {'t': now_ms, 'p': [[parse_iso(x['startsAt']), x['total']] for x in answer['prices']]}
-                cache.set('source_forecast', cached)
-        except Exception as e:  # noqa: BLE001
-            log.warning('prijsvoorspelling ophalen mislukt: %s', e)
+            answer = _fetch('epexpredictor', now_ms, cache, lambda: _get_json(EPEX_URL))
+        except SourceUnavailable:
+            answer = {}
+        if isinstance(answer.get('prices'), list) and answer['prices']:
+            cached = {'t': now_ms, 'p': [[parse_iso(x['startsAt']), x['total']] for x in answer['prices']]}
+            cache.set('source_forecast', cached)
     if cached and now_ms - cached['t'] < EPEX_MAX_AGE_MS:
         return [(t, price) for t, price in cached['p']]
     return None
@@ -112,15 +151,17 @@ def irradiance(now_ms: int, cfg: PlannerConfig, cache: Cache) -> dict[int, float
             'timezone': 'UTC',
         }
     )
-    try:
-        answer = _get_json(f'{OPEN_METEO_URL}?{query}')
-        hourly = answer['hourly']
-        by_hour = {
+
+    def request() -> dict[int, float]:
+        hourly = _get_json(f'{OPEN_METEO_URL}?{query}')['hourly']
+        return {
             parse_iso(t + ':00Z') - HOUR_MS: (w or 0)
             for t, w in zip(hourly['time'], hourly['global_tilted_irradiance'], strict=True)
         }
-        cache.set('source_irradiance', {'t': now_ms, 'd': by_hour})
-        return by_hour
-    except Exception as e:  # noqa: BLE001
-        log.warning('zonvoorspelling ophalen mislukt: %s', e)
+
+    try:
+        by_hour = _fetch('open-meteo', now_ms, cache, request)
+    except SourceUnavailable:
         return {int(k): v for k, v in cached['d'].items()} if cached else {}
+    cache.set('source_irradiance', {'t': now_ms, 'd': by_hour})
+    return by_hour
