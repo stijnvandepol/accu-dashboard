@@ -51,16 +51,16 @@ const inst = (naam, standaard, min, max) => {
 // Bediening
 const LIVE = true;             // false = alleen plannen en loggen, de accu's worden niet aangestuurd
 const STUUR_VENUS1 = true;     // false = Venus1 niet aansturen
-const WEEK_SCRIPT = '98334ea4-f523-4b35-b098-d26dc6628eb1';   // id van script Laadplanner-Week; leeg = niet automatisch starten
+const WEEK_SCRIPT = 'homey-id-week-script';   // id van script Laadplanner-Week; leeg = niet automatisch starten
 const DASHBOARD_URL = '';      // bv. 'http://192.168.1.20:8095/api/ingest'; leeg = niets naar het dashboard sturen
 const DASHBOARD_TOKEN = '';   // moet gelijk zijn aan DASHBOARD_TOKEN in de .env van het dashboard
 
 // Apparaten
-const VENUS1 = 'b403bed7-4a9a-4c3b-9b27-2d405bf13cb5';      // voedt de koelkast via de noodstroomuitgang
-const VENUS2 = 'd999a3c8-455a-4b03-a2a4-0af46947ec55';
-const P1 = '3c27a341-73ab-4ec3-bc03-31a93fb8a4d6';          // Slimme Meter (HomeWizard)
-const PV_GARAGE = '5d016ed3-b985-47ed-8f59-cd1e4c06365b';   // measure_power in W
-const PV_HUIS = '05660e12-019f-46ad-b8f8-e5bb2540d5d6';     // custom number1 in W (Delta-omvormer)
+const VENUS1 = 'homey-id-venus1';      // voedt de koelkast via de noodstroomuitgang
+const VENUS2 = 'homey-id-venus2';
+const P1 = 'homey-id-p1';          // Slimme Meter (HomeWizard)
+const PV_GARAGE = 'homey-id-pv-garage';   // measure_power in W
+const PV_HUIS = 'homey-id-pv-huis';     // custom number1 in W (Delta-omvormer)
 
 // min = ondergrens in %. Venus1 houdt 30% over als reserve voor de noodstroom (koelkast).
 const ACCUS = [
