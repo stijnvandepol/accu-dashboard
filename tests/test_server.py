@@ -14,14 +14,16 @@ from http.server import ThreadingHTTPServer
 os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
 os.environ.setdefault('DASHBOARD_TOKEN', 'test')
 os.environ.setdefault('DASHBOARD_SCHADUW', '0')
+import conf  # noqa: E402
 import server  # noqa: E402
+import storage  # noqa: E402
 from planner import sources  # noqa: E402
 
 
 class Http(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        server.init_db()
+        storage.init_db()
         cls.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
@@ -31,14 +33,14 @@ class Http(unittest.TestCase):
         cls.httpd.server_close()
 
     def setUp(self):
-        with server.db() as con:
+        with storage.db() as con:
             con.execute("DELETE FROM kv WHERE k IN ('laatste_ontvangst', ?)", (sources.STATUS_KEY,))
 
     def request(self, method, path, body=b'', headers=None):
         con = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=5)
         try:
             con.putrequest(method, path)
-            for k, v in {'Authorization': f'Bearer {server.TOKEN}', **(headers or {})}.items():
+            for k, v in {'Authorization': f'Bearer {conf.TOKEN}', **(headers or {})}.items():
                 con.putheader(k, v)
             con.endheaders(body)
             r = con.getresponse()
@@ -59,7 +61,7 @@ class Http(unittest.TestCase):
 
     def test_empty_and_too_large(self):
         self.assertEqual(self.request('POST', '/api/ingest', b'', {'Content-Length': '0'})[0], 400)
-        self.assertEqual(self.request('POST', '/api/ingest', b'', {'Content-Length': str(server.MAX_BODY + 1)})[0], 413)
+        self.assertEqual(self.request('POST', '/api/ingest', b'', {'Content-Length': str(conf.MAX_BODY + 1)})[0], 413)
 
     def test_invalid_json(self):
         self.assertEqual(self.post(b'{niet json'), (400, {'fout': 'geen geldige JSON'}))
@@ -92,14 +94,14 @@ class Http(unittest.TestCase):
             finally:
                 con.close()
 
-        with unittest.mock.patch.object(server, 'WACHTWOORD', 'geheim é'):
+        with unittest.mock.patch.object(conf, 'WACHTWOORD', 'geheim é'):
             for path in ('/', '/api/nu', '/app.js'):
                 status, challenge = get(path)
                 self.assertEqual(status, 401, path)
                 self.assertIn('Basic', challenge)
             self.assertEqual(get('/api/nu', basic('fout'))[0], 401)
             self.assertEqual(get('/api/nu', {'Authorization': 'Basic @@geen-base64'})[0], 401)
-            self.assertEqual(get('/api/nu', {'Authorization': f'Bearer {server.TOKEN}'})[0], 401)
+            self.assertEqual(get('/api/nu', {'Authorization': f'Bearer {conf.TOKEN}'})[0], 401)
             self.assertEqual(get('/api/nu', basic('geheim é'))[0], 200)
             self.assertEqual(get('/', basic('geheim é'))[0], 200)
             self.assertEqual(get('/health')[0], 200)  # stays open for the Docker health check
@@ -110,8 +112,8 @@ class Http(unittest.TestCase):
         status, health = self.request('GET', '/health')
         self.assertEqual((status, health['status']), (200, 'waarschuwing'))
         self.assertIn('nog niets ontvangen van Homey', health['meldingen'])
-        with server.db() as con:
-            server.kv_zet(con, 'laatste_ontvangst', (datetime.now(UTC) - timedelta(minutes=5)).isoformat())
+        with storage.db() as con:
+            storage.kv_zet(con, 'laatste_ontvangst', (datetime.now(UTC) - timedelta(minutes=5)).isoformat())
         status, health = self.request('GET', '/health')
         self.assertEqual(health['status'], 'ok')
         self.assertAlmostEqual(health['ontvangst_minuten_geleden'], 5, delta=1)

@@ -12,7 +12,10 @@ from http.server import ThreadingHTTPServer
 os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
 os.environ.setdefault('DASHBOARD_TOKEN', 'test')
 os.environ.setdefault('DASHBOARD_SCHADUW', '0')
+import api  # noqa: E402
+import ingest  # noqa: E402
 import server  # noqa: E402
+import storage  # noqa: E402
 from planner import settings  # noqa: E402
 
 DAY = '2026-12-08'
@@ -41,7 +44,7 @@ def link_packet(now: datetime) -> dict:
 class DashboardData(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        server.init_db()
+        storage.init_db()
         cls.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
@@ -51,7 +54,7 @@ class DashboardData(unittest.TestCase):
         cls.httpd.server_close()
 
     def setUp(self):
-        with server.db() as con:
+        with storage.db() as con:
             con.execute("DELETE FROM kv WHERE k IN ('planner_config', 'status', 'model', 'fout', 'laatste_ontvangst')")
             con.execute('DELETE FROM kwartier')
             con.execute('DELETE FROM voorspelling')
@@ -69,8 +72,8 @@ class DashboardData(unittest.TestCase):
     def test_both_sources_one_after_the_other_give_two_batteries(self):
         now = datetime.now(UTC)
         for packet in (legacy_packet(now), link_packet(now), legacy_packet(now)):
-            server.verwerk(packet)
-            nu = server.api_nu()
+            ingest.verwerk(packet)
+            nu = api.api_nu()
             self.assertEqual(sorted(a['naam'] for a in nu['status']['accus']), ['accu-1', 'accu-2'])
             self.assertEqual(sum(nu['capaciteiten'].values()), 10.24)
             self.assertEqual(nu['model']['cap_kwh'], 10.24)
@@ -78,33 +81,33 @@ class DashboardData(unittest.TestCase):
     def test_legacy_names_are_mapped_and_unknown_ones_ignored(self):
         packet = legacy_packet(datetime.now(UTC))
         packet['status']['accus'] += [{'naam': 'Venus3', 'soc': 10}, {'naam': 'Venus1', 'soc': 99}]
-        server.verwerk(packet)
-        accus = {a['naam']: a['soc'] for a in server.api_nu()['status']['accus']}
+        ingest.verwerk(packet)
+        accus = {a['naam']: a['soc'] for a in api.api_nu()['status']['accus']}
         self.assertEqual(accus, {'accu-2': 60, 'accu-1': 99})  # one entry per battery, the last one counts
 
     def test_capacity_comes_from_the_profile_not_from_the_packet(self):
         packet = link_packet(datetime.now(UTC))
         packet['model']['cap_kwh'] = 99
-        server.verwerk(packet)
-        with server.db() as con:
-            profile = settings.read_profile(con, server.kv_lees)
+        ingest.verwerk(packet)
+        with storage.db() as con:
+            profile = settings.read_profile(con, storage.kv_lees)
             settings.write_profile(
                 con,
-                server.kv_lees,
-                server.kv_zet,
+                storage.kv_lees,
+                storage.kv_zet,
                 {'batteries': [{'name': 'accu-1', 'min_pct': 20, 'capacity_kwh': 8, 'max_w': 3000}]},
                 'handmatig',
                 None,
                 0,
             )
         self.assertEqual(len(profile.batteries), 2)
-        nu = server.api_nu()
+        nu = api.api_nu()
         self.assertEqual(nu['model']['cap_kwh'], 8)
         self.assertEqual([a['naam'] for a in nu['status']['accus']], ['accu-1'])
 
     def test_aliases_are_configurable_and_checked(self):
-        with server.db() as con:
-            current = settings.read_profile(con, server.kv_lees)
+        with storage.db() as con:
+            current = settings.read_profile(con, storage.kv_lees)
             profile = settings.checked_profile(current, {'battery_aliases': {' Sessy-A ': 'accu-1'}})
             self.assertEqual(profile.battery_aliases, {'sessy-a': 'accu-1'})
             with self.assertRaises(settings.Invalid):
@@ -116,34 +119,34 @@ class DashboardData(unittest.TestCase):
     def test_an_error_older_than_the_last_success_is_not_shown(self):
         received = datetime(2026, 12, 9, 14, 35, tzinfo=UTC)
         old = '2026-12-09T14:30:00.000Z dashboard niet bereikbaar'
-        self.assertIsNone(server.actuele_fout(old, received.isoformat()))
+        self.assertIsNone(api.actuele_fout(old, received.isoformat()))
 
     def test_an_error_of_the_same_run_is_shown(self):
         received = datetime(2026, 12, 9, 14, 45, 12, tzinfo=UTC)
         same_run = '2026-12-09T14:45:10.000Z Venus1 laadt niet terwijl dat wel de opdracht was'
-        self.assertEqual(server.actuele_fout(same_run, received.isoformat()), same_run)
+        self.assertEqual(api.actuele_fout(same_run, received.isoformat()), same_run)
         newer = '2026-12-09T14:50:00.000Z iets nieuws'
-        self.assertEqual(server.actuele_fout(newer, received.isoformat()), newer)
+        self.assertEqual(api.actuele_fout(newer, received.isoformat()), newer)
 
     def test_warnings_without_a_time_stay_and_empty_ones_go(self):
         received = datetime(2026, 12, 9, 14, 35, tzinfo=UTC).isoformat()
-        self.assertEqual(server.actuele_fout('accu-1 laadt niet', received), 'accu-1 laadt niet')
-        self.assertIsNone(server.actuele_fout('', received))
-        self.assertIsNone(server.actuele_fout(None, received))
+        self.assertEqual(api.actuele_fout('accu-1 laadt niet', received), 'accu-1 laadt niet')
+        self.assertIsNone(api.actuele_fout('', received))
+        self.assertIsNone(api.actuele_fout(None, received))
 
     def test_api_nu_hides_the_stale_error(self):
         now = datetime.now(UTC)
         packet = legacy_packet(now) | {'fout': (now - timedelta(minutes=5)).isoformat() + ' oude fout'}
-        server.verwerk(packet)
-        self.assertIsNone(server.api_nu()['fout'])
-        server.verwerk(legacy_packet(now) | {'fout': (now + timedelta(minutes=5)).isoformat() + ' nieuwe fout'})
-        self.assertIn('nieuwe fout', server.api_nu()['fout'])
+        ingest.verwerk(packet)
+        self.assertIsNone(api.api_nu()['fout'])
+        ingest.verwerk(legacy_packet(now) | {'fout': (now + timedelta(minutes=5)).isoformat() + ' nieuwe fout'})
+        self.assertIn('nieuwe fout', api.api_nu()['fout'])
 
     # --- 3. the day compared like for like -----------------------------------------------------------
     def _day_with_partial_measurements(self):
-        van, _tot = server.dag_grenzen(DAY)
+        van, _tot = storage.dag_grenzen(DAY)
         start = datetime.fromisoformat(van).replace(tzinfo=UTC)
-        with server.db() as con:
+        with storage.db() as con:
             # 9 measured quarters; the consumption of the last one is not known yet. Per quarter 0.1 kWh from the
             # grid plus 1000 W of solar in the previous one: 1400 W consumption
             for i in range(9):
@@ -160,7 +163,7 @@ class DashboardData(unittest.TestCase):
 
     def test_forecast_is_compared_over_the_measured_quarters_only(self):
         self._day_with_partial_measurements()
-        vergelijking = server.api_dag(DAY)['vergelijking']
+        vergelijking = api.api_dag(DAY)['vergelijking']
         self.assertEqual(
             vergelijking['verbruik'],
             {'kwartieren': 8, 'werkelijk': 2.8, 'voorspeld': 1.6, 'afwijking_pct': -43, 'voorspeld_dag': 19.2},
@@ -171,7 +174,7 @@ class DashboardData(unittest.TestCase):
         )
 
     def test_comparison_without_data_is_empty(self):
-        vergelijking = server.api_dag(DAY)['vergelijking']
+        vergelijking = api.api_dag(DAY)['vergelijking']
         self.assertEqual(vergelijking['verbruik']['werkelijk'], None)
         self.assertEqual(vergelijking['opwek']['afwijking_pct'], None)
 
@@ -190,7 +193,7 @@ class DashboardData(unittest.TestCase):
         self.assertEqual((day['metingen'], day['voorspelling'], day['voorspelling_van']), ([], [], None))
 
     def test_no_parameter_is_today_and_nonsense_is_an_error(self):
-        today = server.lokale_dag(datetime.now(UTC))
+        today = storage.lokale_dag(datetime.now(UTC))
         self.assertEqual(self.get('/api/dag')[1]['dag'], today)
         for bad in ('morgen', '2026-13-45'):
             status, answer = self.get(f'/api/dag?dag={bad}')
@@ -199,9 +202,9 @@ class DashboardData(unittest.TestCase):
 
     # --- 4. solar readings at night ----------------------------------------------------------------
     def test_night_readings_of_the_inverter_count_as_zero(self):
-        server.verwerk({'meting': {'t': '2026-12-08T01:00', 'pv_w': 2900}})
-        server.verwerk({'meting': {'t': '2026-12-08T11:00', 'pv_w': 1800}})
-        with server.db() as con:
+        ingest.verwerk({'meting': {'t': '2026-12-08T01:00', 'pv_w': 2900}})
+        ingest.verwerk({'meting': {'t': '2026-12-08T11:00', 'pv_w': 1800}})
+        with storage.db() as con:
             rows = dict(con.execute('SELECT t, pv_w FROM kwartier').fetchall())
         self.assertEqual(rows, {'2026-12-08T01:00': 0, '2026-12-08T11:00': 1800})
 

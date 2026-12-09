@@ -6,6 +6,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- `app/server.py` (860 lines) is split by responsibility: `server.py` (HTTP), `api.py` (what the dashboard reads),
+  `ingest.py` (receiving data, shadow mode, control state, weekly review), `storage.py` (database and time helpers)
+  and `conf.py` (environment). No change in behaviour; the tests now patch settings on `conf`.
+
+### Changed
 - The solar scale `PV_SCHAAL` may now be set between 0.3 and 3 (was 0.5 to 1.5), so a forecast that is structurally
   off can be corrected. Without `CLAUDE_API_KEY` the weekly review now tunes it too: the current scale times measured
   over predicted solar of the last seven full days (at least three, only when more than 10% off, at most a quarter

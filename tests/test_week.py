@@ -17,7 +17,11 @@ import fixture_adapter as fa
 os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
 os.environ.setdefault('DASHBOARD_TOKEN', 'test')
 os.environ.setdefault('DASHBOARD_SCHADUW', '0')
+import api  # noqa: E402
+import conf  # noqa: E402
+import ingest  # noqa: E402
 import server  # noqa: E402
+import storage  # noqa: E402
 from planner import control, settings, sources, week  # noqa: E402
 from planner.config import reference_household  # noqa: E402
 from planner.core import make_plan  # noqa: E402
@@ -312,12 +316,12 @@ class ScoreLog(ServerCase):
     """The container keeps the score log once the old Homey script no longer does."""
 
     def setUp(self):
-        with server.db() as con:
+        with storage.db() as con:
             con.execute("DELETE FROM kv WHERE k IN ('score', 'score_previous', 'homey_score_t', 'override')")
 
     def stored(self) -> dict:
-        with server.db() as con:
-            return server.kv_lees(con, 'score')[0]
+        with storage.db() as con:
+            return storage.kv_lees(con, 'score')[0]
 
     def step(self, fixture: dict, minutes: int = 0, **counters) -> None:
         request = step_request(fixture)
@@ -331,7 +335,7 @@ class ScoreLog(ServerCase):
             mock.patch.object(control, '_now_ms', return_value=now),
             mock.patch.object(sources.log, 'warning'),
         ):
-            server.api_stap(request)
+            ingest.api_stap(request)
 
     def test_first_plan_of_the_day_matches_the_homey_script(self):
         for path in sorted(INGEST.glob('*.json')):
@@ -347,8 +351,8 @@ class ScoreLog(ServerCase):
         self.prepare(fixture)
         self.step(fixture)
         (today,) = self.stored()
-        with server.db() as con:
-            first = server.kv_lees(con, 'score_previous')[0]
+        with storage.db() as con:
+            first = storage.kv_lees(con, 'score_previous')[0]
         self.step(fixture, 15, afname_kwh=21401.3, teruglevering_kwh=18320.3, geladen_kwh=0.5)
         self.step(fixture, 16, afname_kwh=21409.9, teruglevering_kwh=18320.3)  # same quarter again: not counted
         d = self.stored()[today]
@@ -374,33 +378,33 @@ class ScoreLog(ServerCase):
             mock.patch.object(control, '_now_ms', return_value=now),
             mock.patch.object(sources.log, 'warning'),
         ):
-            server.api_stap(request, gemeten=False)
+            ingest.api_stap(request, gemeten=False)
         self.assertEqual(self.stored(), before)
 
     def test_score_counts_what_was_commanded_and_rollback_keeps_the_days(self):
         fixture = fa.load('nacht_goedkoop_laden')  # the plan says VASTHOUDEN
         self.prepare(fixture)
-        with server.db() as con:
-            server.kv_zet(con, 'strategy', 'nul_op_de_meter')
+        with storage.db() as con:
+            storage.kv_zet(con, 'strategy', 'nul_op_de_meter')
         self.step(fixture)
-        with server.db() as con:
-            server.kv_zet(con, 'strategy', 'maximale_besparing')
+        with storage.db() as con:
+            storage.kv_zet(con, 'strategy', 'maximale_besparing')
         ((today, entry),) = self.stored().items()
         self.assertEqual(entry['act'], {'AUTO': 1})
-        server.verwerk({'score': {'2026-12-01': {'n': 96}}})  # the old script is put back
+        ingest.verwerk({'score': {'2026-12-01': {'n': 96}}})  # the old script is put back
         self.assertEqual(set(self.stored()), {'2026-12-01', today})
 
     def test_homey_keeps_its_own_score_while_it_delivers_one(self):
         fixture = fa.load('nacht_goedkoop_laden')
         self.prepare(fixture)
         homey_score = {'2026-12-01': {'n': 96}}
-        server.verwerk({'score': homey_score})
-        with server.db() as con:  # the fixture time is not "now": make the delivery recent in fixture time
-            server.kv_zet(con, 'homey_score_t', fa.parse_iso(fixture['invoer']['nu']) - 60_000)
+        ingest.verwerk({'score': homey_score})
+        with storage.db() as con:  # the fixture time is not "now": make the delivery recent in fixture time
+            storage.kv_zet(con, 'homey_score_t', fa.parse_iso(fixture['invoer']['nu']) - 60_000)
         self.step(fixture)
         self.assertEqual(self.stored(), homey_score)
-        with server.db() as con:  # Homey has been silent for an hour: the container continues the same log
-            server.kv_zet(con, 'homey_score_t', fa.parse_iso(fixture['invoer']['nu']) - 3_600_000)
+        with storage.db() as con:  # Homey has been silent for an hour: the container continues the same log
+            storage.kv_zet(con, 'homey_score_t', fa.parse_iso(fixture['invoer']['nu']) - 3_600_000)
         self.step(fixture)
         self.assertEqual(
             set(self.stored()), {'2026-12-01', *json.loads((INGEST / 'nacht_goedkoop_laden.json').read_text())['score']}
@@ -413,41 +417,41 @@ class WeeklyRun(ServerCase):
     NOW = parse_iso(NOW)
 
     def setUp(self):
-        with server.db() as con:
+        with storage.db() as con:
             con.execute(
                 "DELETE FROM kv WHERE k IN ('week', 'week_log', 'week_poging', 'homey_score_t', 'config', 'config_log')"
             )
-            server.kv_zet(con, 'score', score_log())
-            server.kv_zet(con, 'profiel', PROFILE)
-            server.kv_zet(con, 'laatste_stap', datetime.now(UTC).isoformat())
+            storage.kv_zet(con, 'score', score_log())
+            storage.kv_zet(con, 'profiel', PROFILE)
+            storage.kv_zet(con, 'laatste_stap', datetime.now(UTC).isoformat())
 
     def run_review(self, **kwargs):
         with mock.patch.object(sources, 'daily_weather', return_value={}), mock.patch.object(server.log, 'info'):
-            return server.weekcontrole(self.NOW, **kwargs)
+            return ingest.weekcontrole(self.NOW, **kwargs)
 
     def test_runs_on_monday_and_stores_the_result(self):
-        with server.db() as con:
-            server.kv_zet(con, 'config', {'TERUGLEVERKOSTEN': 0.12, 'SLIJTAGE': 0.03})
+        with storage.db() as con:
+            storage.kv_zet(con, 'config', {'TERUGLEVERKOSTEN': 0.12, 'SLIJTAGE': 0.03})
         record = self.run_review()
         self.assertEqual(record['bron'], 'eigen berekening')
         self.assertIsNone(self.run_review())  # not again within 6 hours
-        with server.db() as con:
-            config = server.kv_lees(con, 'config')[0]
-            self.assertEqual(len(server.kv_lees(con, 'week_log')[0]), 1)
+        with storage.db() as con:
+            config = storage.kv_lees(con, 'config')[0]
+            self.assertEqual(len(storage.kv_lees(con, 'week_log')[0]), 1)
         self.assertEqual((config['TERUGLEVERKOSTEN'], config['SLIJTAGE']), (0.12, 0.03))  # other settings are kept
         self.assertEqual(set(config['dagFactor']), {d['dag'] for d in record['dagen']})
-        self.assertEqual(server.api_week()['week']['samenvatting'], record['samenvatting'])
-        self.assertEqual(server.api_week()['config_log'], [])  # nothing changed, so nothing is logged
+        self.assertEqual(api.api_week()['week']['samenvatting'], record['samenvatting'])
+        self.assertEqual(api.api_week()['config_log'], [])  # nothing changed, so nothing is logged
 
     def test_not_while_homey_still_reviews_or_the_container_is_not_in_control(self):
-        with server.db() as con:
-            server.kv_zet(con, 'homey_score_t', self.NOW - 60_000)
+        with storage.db() as con:
+            storage.kv_zet(con, 'homey_score_t', self.NOW - 60_000)
         self.assertIsNone(self.run_review())
         with self.assertRaises(control.BadRequest):
             self.run_review(handmatig=True)
-        with server.db() as con:
-            server.kv_zet(con, 'homey_score_t', None)
-            server.kv_zet(con, 'laatste_stap', (datetime.now(UTC) - timedelta(hours=2)).isoformat())
+        with storage.db() as con:
+            storage.kv_zet(con, 'homey_score_t', None)
+            storage.kv_zet(con, 'laatste_stap', (datetime.now(UTC) - timedelta(hours=2)).isoformat())
         self.assertIsNone(self.run_review())
         self.assertIsNotNone(self.run_review(handmatig=True))  # by hand it runs anyway
 
@@ -455,15 +459,15 @@ class WeeklyRun(ServerCase):
         advice = {'config': {'SLIJTAGE': 0.03}, 'waarom': 'Kleine prijsverschillen leverden niets op.'}
         with (
             mock.patch.object(week, 'ask_claude', return_value=advice),
-            mock.patch.object(server, 'CLAUDE_API_KEY', 'geheim'),
+            mock.patch.object(conf, 'CLAUDE_API_KEY', 'geheim'),
         ):
             self.run_review()
-        with server.db() as con:
-            entry = server.kv_lees(con, settings.LOG_KEY)[0][-1]
+        with storage.db() as con:
+            entry = storage.kv_lees(con, settings.LOG_KEY)[0][-1]
             everything = json.dumps([row[0] for row in con.execute('SELECT v FROM kv')])
         self.assertEqual((entry['wie'], entry['waarom']), ('Claude', advice['waarom']))
         self.assertEqual(entry['wijzigingen'], {'SLIJTAGE': {'oud': 0.02, 'nieuw': 0.03}})
-        self.assertNotIn('geheim', everything + json.dumps(server.api_week()))  # the key is stored nowhere
+        self.assertNotIn('geheim', everything + json.dumps(api.api_week()))  # the key is stored nowhere
 
 
 class OwnSolarStrategy(unittest.TestCase):
