@@ -230,6 +230,11 @@ Antwoord `200`:
 koopprijs EUR/kWh, netto vraag W, 1 = voorspelde prijs, actie per accu]`. Index 0 en 4 zijn vast (de Klimaat-Regelaar
 leest die). `adviezen` is voor fase 4.
 
+Toegevoegd bij de bouw (0.3.0), zonder iets bestaands te wijzigen: het antwoord heeft ook `waarschuwingen` (lijst met
+teksten, bijvoorbeeld "accu-1 laadt niet terwijl dat wel de opdracht was"); `historie` heeft de vorm
+`{ "accu_log": [...] }` (de rijen van het script Accu-Logboek); alleen de plan-regel van het lopende kwartier heeft de
+actie per accu (index 7). `400` = verzoek klopt niet, `503` = nu geen plan mogelijk (bijvoorbeeld geen prijzen).
+
 Bij een fout een HTTP-foutcode; de koppeling valt dan terug. Versie in het pad (`/api/v1/`) en in `v`; een nieuwe versie
 mag de oude niet breken zolang er koppelingen met de oude in omloop zijn. Houd `/api/ingest` werkend tot de overstap.
 

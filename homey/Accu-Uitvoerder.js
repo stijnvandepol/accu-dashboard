@@ -1,170 +1,206 @@
 // =====================================================================
-// Accu-Uitvoerder
+// Accu-Uitvoerder: the Homey link of Laadplanner (protocol v1)
 // =====================================================================
-// Dunne uitvoerder voor de thuisaccu's. Het rekenwerk gebeurt in de container (accu-dashboard);
-// dit script meet, vraagt de container wat er moet gebeuren, controleert dat en voert het uit.
-// Elk kwartier gestart door een flow (zoals nu de Laadplanner).
+// The container plans; this script measures, asks the container what to do, checks the answer against the
+// safety rules and executes it. Start it every quarter from a flow (as the Laadplanner script was).
 //
-//   1. Meten        : P1-meter, accu's en zonnepanelen uitlezen.
-//   2. Vragen       : POST naar /api/stap van de container; antwoord = opdracht per accu + plan.
-//   3. Controleren  : veiligheidsregels in Homey gaan altijd voor (zekering, Venus1-reserve, kou).
-//   4. Uitvoeren    : flowkaarten van de Marstek Venus Connector.
-//   5. Terugval     : container onbereikbaar -> het laatst ontvangen plan (max 2 uur oud),
-//                     daarna AUTO (nul op de meter) en een melding.
+//   1. Measure : meter, batteries and solar, by the logical names in the settings below.
+//   2. Ask     : POST /api/v1/stap; the answer holds a command per battery and the plan.
+//   3. Check   : the safety rules here always win (fuse, reserve, cold), whatever the container says.
+//   4. Execute : through the driver of each battery.
+//   Trial      : with LIVE = false it does 1 to 3 and reports what it would do, without touching anything.
+//   5. Fallback: container unreachable or an invalid answer -> the plan received last (at most 2 hours old),
+//                after that AUTO (zero on the meter) and a notification.
 //
-// HomeyScript-variabelen
-//   laadplan          het plan, zelfde vorm als voorheen (de Klimaat-Regelaar leest dit)
-//   laadplan_actie    laatste opdracht per accu
-//   laadplan_fout     laatste fout of waarschuwing (ook gemeld op de tijdlijn)
-//   uitvoerder_cache  laatste antwoord van de container, voor de terugval
+// HomeyScript variables
+//   laadplan          the plan, same shape as before (the Klimaat-Regelaar reads it)
+//   laadplan_actie    last command per battery
+//   laadplan_fout     last error or warning (also posted on the timeline)
+//   uitvoerder_cache  last answer of the container, for the fallback
+//   accu_log          quarter measurements kept by the script Accu-Logboek; sent once an hour
 // =====================================================================
 
-// ---------- instellingen ----------
-const CONTAINER_URL = '';            // bv. 'http://192.168.1.20:8095'; leeg = altijd terugval (AUTO)
-const CONTAINER_TOKEN = '';          // gelijk aan DASHBOARD_TOKEN in .env van de container
-const TIMEOUT_MS = 8000;
-const CACHE_MAX_MIN = 120;           // zo lang mag het laatst ontvangen plan gebruikt worden
+// ---------- settings: fill in for your home ----------
+const CONTAINER_URL = '';            // e.g. 'http://192.168.1.20:8095'; empty = always fall back (AUTO)
+const CONTAINER_TOKEN = '';          // same as DASHBOARD_TOKEN in the .env of the container
+const LIVE = false;                  // false = trial: ask and check, but command nothing and change no variables
 
-const VENUS1 = 'homey-id-venus1';      // voedt de koelkast via de noodstroomuitgang
-const VENUS2 = 'homey-id-venus2';
-const P1 = 'homey-id-p1';
-const PV_GARAGE = 'homey-id-pv-garage';   // measure_power in W
-const PV_HUIS = 'homey-id-pv-huis';     // custom number1 in W
-const ACCUS = [
-  { id: VENUS1, naam: 'Venus1', min: 30 },
-  { id: VENUS2, naam: 'Venus2', min: 12 },
+// Logical names (as in the household profile of the container) -> Homey devices.
+const METER = { id: 'homey-id-p1' };
+const SOLAR = [
+  { name: 'zon-garage', id: 'homey-id-pv-garage', capability: 'measure_power' },
+  { name: 'zon-huis', id: 'homey-id-pv-huis', capability: 'measure_devicecapabilities_number-custom_12.number1' },
+];
+const BATTERIES = [
+  { name: 'accu-1', id: 'homey-id-venus1', driver: 'marstek_venus', min: 30 },   // reserve for the backup output
+  { name: 'accu-2', id: 'homey-id-venus2', driver: 'marstek_venus', min: 12 },
 ];
 
-// veiligheid (geldt altijd, ook als de container iets anders zegt)
-const P_MAX_W = 2500;
-const LAAD_TEKEN = -1;               // negatief vermogen in de passieve stand = laden (getest 8 dec 2026)
-const OPDRACHT_SECONDEN = 960;       // passieve opdracht geldt 16 minuten
-const FASE_MAX_A = 25 * 0.9;         // hoofdzekering 3x25 A met 10% marge
-const MIN_LAAD_W = 300;
-const KOUD_STOP = 1;                 // graden C accutemperatuur
-const STIL_ALARM_S = 900;
-const ACTIES = ['AUTO', 'VASTHOUDEN', 'LADEN', 'VERKOPEN'];
+// safety (always applies, also when the container says otherwise)
+const PHASE_MAX_A = 25 * 0.9;        // main fuse 3x25 A with 10% margin
+const MIN_CHARGE_W = 300;
+const HARDWARE_MIN_PCT = 12;        // the battery guards this itself; a higher minimum is a reserve kept here
+const COLD_STOP_C = 1;               // battery temperature below which it does not charge from the grid
+const SILENT_ALARM_S = 900;
+const COMMAND_SECONDS = 960;         // a passive command lasts 16 minutes
+const TIMEOUT_MS = 8000;
+const CACHE_MAX_MIN = 120;           // how long the plan received last may be used
 
-// ---------- hulpfuncties ----------
-const KW = 15 * 60000;
-const nu = new Date();
-const kwartier = new Date(Math.floor(nu.getTime() / KW) * KW).toISOString().slice(0, 16);
-const r = (x, n) => { const f = Math.pow(10, n); return Math.round(x * f) / f; };
+// ---------- drivers: one per kind of battery ----------
+// read(caps) -> measurement; auto(id) -> follow the meter; power(id, w) -> fixed power, + = charging, 0 = hold.
+const DRIVERS = {
+  marstek_venus: {
+    maxW: 2500,
+    read: c => ({
+      soc: val(c, 'measure_battery'), w: val(c, 'measure_power_ongrid'), noodstroom_w: val(c, 'measure_power_offgrid'),
+      temp: val(c, 'measure_temperature'), stil_s: val(c, 'last_message_received'),
+      geladen_kwh: val(c, 'meter_power.imported'), ontladen_kwh: val(c, 'meter_power.exported'),
+    }),
+    auto: id => card(id, 'marstek_auto_mode', {}),
+    // in passive mode a negative power means charging (tested 8 Dec 2026)
+    power: (id, w) => card(id, 'marstek_passive_mode', { power: -w, seconds: COMMAND_SECONDS }),
+  },
+};
+
+// ---------- helpers ----------
+const VERSION = 'homeyscript 1.0';
+const PROTOCOL = 1;
+const ACTIONS = ['AUTO', 'VASTHOUDEN', 'LADEN', 'ONTLADEN'];
+const QUARTER_MS = 15 * 60000;
+const now = new Date();
+const quarter = new Date(Math.floor(now.getTime() / QUARTER_MS) * QUARTER_MS).toISOString().slice(0, 16);
+const round = (x, n) => { const f = Math.pow(10, n); return Math.round(x * f) / f; };
 const caps = async id => { try { return (await Homey.devices.getDevice({ id })).capabilitiesObj || {}; } catch (e) { return {}; } };
-const val = (c, k) => (c[k] && c[k].value != null) ? c[k].value : null;
-const opdracht = async (id, naam, args) => {
-  const o = { uri: 'homey:device:' + id, id: 'homey:device:' + id + ':' + naam, args: args || {} };
+function val(c, k) { return (c[k] && c[k].value != null) ? c[k].value : null; }
+// Run a flow card of a device; on a connection error try once more.
+async function card(id, name, args) {
+  const o = { uri: 'homey:device:' + id, id: 'homey:device:' + id + ':' + name, args: args || {} };
   try { return await Homey.flow.runFlowCardAction(o); }
   catch (e) { await wait(2000); return await Homey.flow.runFlowCardAction(o); }
-};
-const meld = tekst => {
-  global.set('laadplan_fout', new Date().toISOString() + ' ' + tekst);
-  let gemeld = global.get('laadplan_melding');
-  if (!gemeld || typeof gemeld !== 'object') gemeld = {};
-  for (const k of Object.keys(gemeld)) if (Date.now() - gemeld[k] > 6 * 3600000) delete gemeld[k];
-  if (gemeld[tekst]) return;
-  gemeld[tekst] = Date.now();
-  global.set('laadplan_melding', gemeld);
-  Homey.flow.runFlowCardAction({ uri: 'homey:manager:notifications', id: 'homey:manager:notifications:create_notification', args: { text: 'Accu-Uitvoerder: ' + tekst } })
+}
+// Record an error or warning and post it on the Homey timeline (the same text at most once per 6 hours).
+const report = text => {
+  if (!LIVE) { console.log('Melding (proef, niet geplaatst): ' + text); return; }
+  global.set('laadplan_fout', new Date().toISOString() + ' ' + text);
+  let reported = global.get('laadplan_melding');
+  if (!reported || typeof reported !== 'object') reported = {};
+  for (const k of Object.keys(reported)) if (Date.now() - reported[k] > 6 * 3600000) delete reported[k];
+  if (reported[text]) return;
+  reported[text] = Date.now();
+  global.set('laadplan_melding', reported);
+  Homey.flow.runFlowCardAction({ uri: 'homey:manager:notifications', id: 'homey:manager:notifications:create_notification', args: { text: 'Accu-Uitvoerder: ' + text } })
     .catch(e => console.log('Melding plaatsen mislukt: ' + e.message));
 };
 
-// ---------- 1. meten ----------
-const [p1, pvG, pvH] = await Promise.all([P1, PV_GARAGE, PV_HUIS].map(caps));
-for (const a of ACCUS) a.caps = await caps(a.id);
-const meting = {
-  net_w: val(p1, 'measure_power'),
-  pv_w: (val(pvG, 'measure_power') || 0) + (val(pvH, 'measure_devicecapabilities_number-custom_12.number1') || 0),
-  afn: val(p1, 'meter_power.consumed'), ter: val(p1, 'meter_power.returned'),
-  fasen_a: ['l1', 'l2', 'l3'].map(f => val(p1, 'measure_current.' + f)),
-  accus: ACCUS.map(a => ({
-    id: a.id, naam: a.naam, min: a.min,
-    soc: val(a.caps, 'measure_battery'), w: val(a.caps, 'measure_power_ongrid'), noodstroom_w: val(a.caps, 'measure_power_offgrid'),
-    temp: val(a.caps, 'measure_temperature'), stil_s: val(a.caps, 'last_message_received'),
-    in_kwh: val(a.caps, 'meter_power.imported'), uit_kwh: val(a.caps, 'meter_power.exported'),
-  })),
+// ---------- 1. measure ----------
+const meterCaps = await caps(METER.id);
+const solarCaps = await Promise.all(SOLAR.map(s => caps(s.id)));
+let previous = global.get('laadplan_actie');
+previous = previous && typeof previous === 'object' ? { ...previous } : {};
+for (const b of BATTERIES) {
+  b.api = DRIVERS[b.driver];
+  b.now = b.api.read(await caps(b.id));
+  b.previous = previous[b.name] || previous[b.id] || null;   // the old Laadplanner script stored by device id
+}
+const phases = ['l1', 'l2', 'l3'].map(f => val(meterCaps, 'measure_current.' + f));
+const netW = val(meterCaps, 'measure_power');
+const measurement = {
+  meter: { net_w: netW, afname_kwh: val(meterCaps, 'meter_power.consumed'), teruglevering_kwh: val(meterCaps, 'meter_power.returned'), fasen_a: phases },
+  zon: SOLAR.map((s, i) => ({ naam: s.name, w: val(solarCaps[i], s.capability) })),
+  accus: BATTERIES.map(b => ({ naam: b.name, ...b.now, laatste_opdracht: ACTIONS.includes(b.previous) ? b.previous : null })),
 };
-let vorige = global.get('laadplan_actie');
-if (!vorige || typeof vorige !== 'object') vorige = {};
 
-// ---------- 2. vragen ----------
-let antwoord = null, bron = 'container';
+// ---------- 2. ask ----------
+const validAnswer = a => a && a.v === PROTOCOL && Array.isArray(a.opdrachten) && Array.isArray(a.plan)
+  && a.opdrachten.every(o => o && typeof o.naam === 'string' && (!o.geldig_tot || new Date(o.geldig_tot).getTime() > now.getTime()));
+let answer = null, source = 'container';
 if (CONTAINER_URL) {
   try {
-    const verzoek = { v: 2, t: nu.toISOString(), kwartier, meting, laatste_opdracht: vorige };
-    if (nu.getMinutes() < 15) verzoek.historie = { accu_log: global.get('accu_log') || [] };   // eens per uur, voor het verbruikspatroon
+    const request = { v: PROTOCOL, t: now.toISOString(), kwartier: quarter, koppeling: VERSION, meting: measurement, historie: null };
+    if (now.getMinutes() < 15) request.historie = { accu_log: global.get('accu_log') || [] };   // once an hour, to recover after an outage
     const res = await Promise.race([
-      fetch(CONTAINER_URL.replace(/\/$/, '') + '/api/stap', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + CONTAINER_TOKEN }, body: JSON.stringify(verzoek) }),
+      fetch(CONTAINER_URL.replace(/\/$/, '') + '/api/v1/stap', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + CONTAINER_TOKEN }, body: JSON.stringify(request) }),
       wait(TIMEOUT_MS).then(() => { throw new Error('geen antwoord binnen ' + TIMEOUT_MS / 1000 + ' s'); }),
     ]);
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    antwoord = await res.json();
-    if (!antwoord || antwoord.v !== 2 || !Array.isArray(antwoord.opdrachten)) throw new Error('onverwacht antwoord');
-    global.set('uitvoerder_cache', { t: nu.getTime(), antwoord });
+    answer = await res.json();
+    if (!validAnswer(answer)) throw new Error('onverwacht antwoord');
+    if (LIVE) global.set('uitvoerder_cache', { t: now.getTime(), antwoord: answer });
   } catch (e) {
     console.log('Container niet gebruikt: ' + e.message);
-    antwoord = null;
+    answer = null;
   }
 }
 
-// terugval: het laatst ontvangen plan voor dit kwartier, anders AUTO
-if (!antwoord) {
+// fallback: the plan received last for this quarter, otherwise AUTO
+if (!answer) {
   const cache = global.get('uitvoerder_cache');
-  const regel = cache && cache.antwoord && Array.isArray(cache.antwoord.plan) ? cache.antwoord.plan.find(x => x[0] === kwartier) : null;
-  if (cache && regel && nu.getTime() - cache.t < CACHE_MAX_MIN * 60000) {
-    bron = 'bewaard plan van ' + new Date(cache.t).toISOString().slice(11, 16) + ' UTC';
-    // regel[7] = actie per accu (als de container die meegeeft), anders de gezamenlijke actie
-    const perAccu = regel[7] && typeof regel[7] === 'object' ? regel[7] : {};
-    antwoord = { opdrachten: ACCUS.map(a => ({ id: a.id, actie: perAccu[a.id] || regel[1], vermogen_w: P_MAX_W, reden: 'bewaard plan' })), plan: cache.antwoord.plan, gemaakt: cache.antwoord.gemaakt };
+  const row = cache && cache.antwoord && Array.isArray(cache.antwoord.plan) ? cache.antwoord.plan.find(x => x[0] === quarter) : null;
+  if (cache && row && now.getTime() - cache.t < CACHE_MAX_MIN * 60000) {
+    source = 'bewaard plan van ' + new Date(cache.t).toISOString().slice(11, 16) + ' UTC';
+    // row[7] = action per battery (only for the quarter the plan was made in), otherwise the joint action
+    const perBattery = row[7] && typeof row[7] === 'object' ? row[7] : {};
+    const joint = row[1] === 'VERKOPEN' ? 'ONTLADEN' : row[1];
+    answer = { opdrachten: BATTERIES.map(b => ({ naam: b.name, actie: perBattery[b.name] || joint, vermogen_w: b.api.maxW, reden: 'bewaard plan' })), plan: cache.antwoord.plan, gemaakt: cache.antwoord.gemaakt };
   } else {
-    bron = 'terugval AUTO';
-    antwoord = { opdrachten: ACCUS.map(a => ({ id: a.id, actie: 'AUTO', vermogen_w: 0, reden: 'geen plan' })), plan: null };
+    source = 'terugval AUTO';
+    answer = { opdrachten: BATTERIES.map(b => ({ naam: b.name, actie: 'AUTO', vermogen_w: 0, reden: 'geen plan' })), plan: null };
   }
-  if (CONTAINER_URL) meld('container niet bereikbaar, ' + (bron === 'terugval AUTO' ? "accu's op AUTO" : 'verder met het bewaarde plan'));
+  if (CONTAINER_URL) report('container niet bereikbaar, ' + (source === 'terugval AUTO' ? "accu's op AUTO" : 'verder met het bewaarde plan'));
 }
 
-// ---------- 3. controleren en 4. uitvoeren ----------
-const iMax = Math.max(...meting.fasen_a.map(x => Math.abs(x || 0)));
-const gedaan = [];
-await Promise.all(ACCUS.map(async a => {
+// ---------- 3. check and 4. execute ----------
+// expected demand of the house this quarter (W, + = demand), as the plan has it; without a plan the meter
+const planRow = Array.isArray(answer.plan) ? answer.plan.find(x => x[0] === quarter) : null;
+const demandW = planRow && typeof planRow[5] === 'number' ? planRow[5] : (netW || 0);
+const run = LIVE ? (f => f()) : (async () => {});   // trial: no flow cards
+const maxCurrent = Math.max(...phases.map(x => Math.abs(x || 0)));
+const done = [];
+// every battery on its own: a failure of one does not stop the other
+await Promise.all(BATTERIES.map(async b => {
   try {
-    const o = antwoord.opdrachten.find(x => x && x.id === a.id) || { actie: 'AUTO', vermogen_w: 0 };
-    let act = ACTIES.includes(o.actie) ? o.actie : 'AUTO';
-    let pLaad = Math.max(0, Math.min(P_MAX_W, Number(o.vermogen_w) || P_MAX_W));
-    let noot = '';
-    const soc = val(a.caps, 'measure_battery'), temp = val(a.caps, 'measure_temperature'), stil = val(a.caps, 'last_message_received');
-    const ongrid = val(a.caps, 'measure_power_ongrid') || 0;
+    const o = answer.opdrachten.find(x => x && x.naam === b.name) || { actie: 'AUTO', vermogen_w: 0 };
+    const maxW = b.api.maxW;
+    const asked = Number(o.vermogen_w) > 0 ? Number(o.vermogen_w) : maxW;
+    let action = ACTIONS.includes(o.actie) ? o.actie : 'AUTO';
+    let power = Math.min(maxW, asked);
+    let note = '';
+    const { soc, temp, stil_s: silent } = b.now;
+    const ownPower = b.now.w || 0;   // + = charging
 
-    if (stil != null && stil > STIL_ALARM_S) meld(a.naam + ' stuurt geen data meer, controleer wifi en de Marstek-app in Homey');
-    // reserve: niet ontladen onder de eigen ondergrens (Venus1 voedt de koelkast)
-    if (soc != null && soc <= a.min && (act === 'VERKOPEN' || (act === 'AUTO' && (meting.net_w || 0) > 0))) { act = 'VASTHOUDEN'; noot = ' (reserve ' + a.min + '%)'; }
-    if (act === 'LADEN') {
-      const ruimte = Math.floor(((FASE_MAX_A - iMax) * 230 + Math.max(0, ongrid)) / 50) * 50;
-      pLaad = Math.min(pLaad, ruimte);
-      if (temp != null && temp < KOUD_STOP) { act = 'VASTHOUDEN'; noot = ' (te koud: ' + temp + ' C)'; }
-      else if (pLaad < MIN_LAAD_W) { act = 'VASTHOUDEN'; noot = ' (geen ruimte op de zekering, ' + r(iMax, 1) + ' A)'; }
-      else if (pLaad < P_MAX_W) noot = ' ' + pLaad + ' W';
+    if (silent != null && silent > SILENT_ALARM_S) report(b.name + ' stuurt geen data meer, controleer wifi en de accu-app in Homey');
+    else if (b.previous === 'LADEN' && soc != null && soc < 97 && ownPower < 200) report(b.name + ' laadt niet terwijl dat wel de opdracht was');
+    // reserve: a battery with a minimum above the hardware minimum is not discharged below it
+    if (b.min > HARDWARE_MIN_PCT && soc != null && soc <= b.min && (action === 'ONTLADEN' || (action === 'AUTO' && demandW > 0))) { action = 'VASTHOUDEN'; note = ' (reserve ' + b.min + '%)'; }
+    if (action === 'LADEN') {
+      // fuse: the highest phase current decides how much more may be drawn
+      const room = Math.floor(((PHASE_MAX_A - maxCurrent) * 230 + Math.max(0, ownPower)) / 50) * 50;
+      power = Math.min(power, room);
+      if (temp != null && temp < COLD_STOP_C) { action = 'VASTHOUDEN'; note = ' (te koud: ' + temp + ' C)'; }
+      else if (power < MIN_CHARGE_W) { action = 'VASTHOUDEN'; note = ' (geen ruimte op de zekering, ' + round(maxCurrent, 1) + ' A)'; }
+      else if (power < maxW) note = ' ' + power + ' W';
     }
 
-    if (act === 'LADEN') await opdracht(a.id, 'marstek_passive_mode', { power: LAAD_TEKEN * pLaad, seconds: OPDRACHT_SECONDEN });
-    else if (act === 'VERKOPEN') await opdracht(a.id, 'marstek_passive_mode', { power: -LAAD_TEKEN * Math.max(MIN_LAAD_W, Math.min(P_MAX_W, Number(o.vermogen_w) || P_MAX_W)), seconds: OPDRACHT_SECONDEN });
-    else if (act === 'VASTHOUDEN') await opdracht(a.id, 'marstek_passive_mode', { power: 0, seconds: OPDRACHT_SECONDEN });
-    else if (vorige[a.id] !== 'AUTO' || nu.getMinutes() < 15) await opdracht(a.id, 'marstek_auto_mode', {});   // AUTO elk uur herhalen
+    if (action === 'LADEN') await run(() => b.api.power(b.id, power));
+    else if (action === 'ONTLADEN') await run(() => b.api.power(b.id, -Math.max(MIN_CHARGE_W, power)));
+    else if (action === 'VASTHOUDEN') await run(() => b.api.power(b.id, 0));
+    else if (b.previous !== 'AUTO' || now.getMinutes() < 15) await run(() => b.api.auto(b.id));   // repeat AUTO every hour
 
-    vorige[a.id] = act;
-    gedaan.push(a.naam + ' ' + act + noot);
+    previous[b.name] = action;
+    delete previous[b.id];
+    done.push(b.name + ' ' + action + note);
   } catch (e) {
-    gedaan.push(a.naam + ' MISLUKT');
-    meld(a.naam + ' aansturen mislukt: ' + e.message);
+    done.push(b.name + ' MISLUKT');
+    report(b.name + ' aansturen mislukt: ' + e.message);
   }
 }));
-global.set('laadplan_actie', vorige);
+if (LIVE) global.set('laadplan_actie', previous);
 
-// plan bewaren in de oude vorm, zodat de Klimaat-Regelaar het blijft lezen
-if (Array.isArray(antwoord.plan)) {
-  global.set('laadplan', { gemaakt: antwoord.gemaakt || nu.toISOString(), live: true, actie: (antwoord.plan.find(x => x[0] === kwartier) || [])[1] || null, regels: antwoord.plan, bron });
+// keep the plan in the old shape, so the Klimaat-Regelaar can still read it
+if (LIVE && Array.isArray(answer.plan)) {
+  global.set('laadplan', { gemaakt: answer.gemaakt || now.toISOString(), live: true, actie: (answer.plan.find(x => x[0] === quarter) || [])[1] || null, regels: answer.plan, bron: source });
 }
 
-const samenvatting = 'Uitvoerder ' + kwartier + ' UTC | ' + bron + ' | ' + gedaan.join(', ');
-console.log(samenvatting);
-return samenvatting;
+const summary = 'Uitvoerder ' + quarter + ' UTC | ' + (LIVE ? 'LIVE' : 'PROEF, niets aangestuurd') + ' | ' + source + ' | ' + done.join(', ');
+console.log(summary);
+return summary;
