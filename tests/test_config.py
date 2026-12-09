@@ -26,6 +26,10 @@ class Overrides(unittest.TestCase):
         cfg = profile.with_overrides({'MIN_MARGE': 0.01})
         self.assertEqual((cfg.forecast_trust, cfg.wear_cost, cfg.min_margin), (0.7, 0.04, 0.01))
 
+    def test_profile_with_unknown_field_still_loads(self):
+        stored = to_dict(reference_household()) | {'removed_option': 1}
+        self.assertEqual(from_dict(stored), reference_household())
+
     def test_day_factor(self):
         cfg = PlannerConfig().with_overrides({'dagFactor': {'2026-12-09': 1.2, '2026-12-10': 9, '2026-12-11': 0}})
         self.assertEqual(cfg.day_factor('2026-12-09'), 1.2)

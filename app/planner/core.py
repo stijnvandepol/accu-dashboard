@@ -244,8 +244,9 @@ def build_slots(inp: PlanInput, quarter_start: int) -> tuple[list[_Slot], int]:
     net_metering_until = cfg.net_metering_until_ms
 
     def sell_price(start: int, buy: float, market: float) -> float:
-        # while net metering applies, export is worth the buy price
-        return buy if start < net_metering_until else market + cfg.feed_in_markup
+        # while net metering applies, export is worth the buy price; after that the market price plus the
+        # supplier's markup, minus what the supplier charges per exported kWh (terugleverkosten)
+        return buy if start < net_metering_until else market + cfg.feed_in_markup - cfg.feed_in_cost
 
     known_prices = {p.start_ms: p for p in inp.prices}
     slots: list[_Slot] = []
@@ -422,11 +423,33 @@ def _fill_demand(
         s.consumption = kw * 0.25 * cfg.consumption_factor * cfg.day_factor(local_day(s.start_ms, tz))
         s.solar = irradiance.at(s.start_ms) * pv_factor / 1000 * 0.25 * cfg.pv_scale
         s.net = s.consumption - s.solar
+    _apply_caution(slots[1:], cfg.caution)
+
+
+# pessimistic scenario, after Predbat's PV10 and load scaling: noticeably less sun, a little more consumption
+PESSIMISTIC_SOLAR = 0.7
+PESSIMISTIC_CONSUMPTION = 1.1
+
+
+def _apply_caution(slots: list[_Slot], weight: float) -> None:
+    """Blends the forecast with a pessimistic scenario (weight 0 = off), so the plan keeps some energy for
+    an evening with less sun or more consumption than expected. The running quarter is measured, not changed."""
+    if weight <= 0:
+        return
+    solar = 1 - weight * (1 - PESSIMISTIC_SOLAR)
+    consumption = 1 + weight * (PESSIMISTIC_CONSUMPTION - 1)
+    for s in slots:
+        s.consumption *= consumption
+        s.solar *= solar
+        s.net = s.consumption - s.solar
 
 
 # ---------------------------------------------------------------------------
 # 5. Optimisation: dynamic programming over energy levels
 # ---------------------------------------------------------------------------
+TAPER_MIN_SHARE = 0.25
+
+
 class _Optimizer:
     def __init__(self, slots: list[_Slot], fleet: _Fleet, cfg: PlannerConfig, efficiency: float):
         self.slots = slots
@@ -438,6 +461,7 @@ class _Optimizer:
         self.levels = cfg.energy_levels
         self.level_step = (self.e_max - self.e_min) / self.levels
         self.max_kwh = fleet.max_kwh_per_quarter
+        self.taper_from = fleet.capacity_kwh * min(cfg.charge_taper_from_pct, cfg.soc_max_pct) / 100
         self.n_batteries = len(fleet.members)
         self.actions = [AUTO, HOLD, CHARGE] + ([SELL] if cfg.allow_selling else [])
         # what is left at the end is worth the lowest buy price, so it does not charge on a gamble
@@ -446,6 +470,14 @@ class _Optimizer:
     @staticmethod
     def cost(slot: _Slot, grid: float) -> float:
         return grid * slot.buy if grid >= 0 else grid * slot.sell
+
+    def max_charge_kwh(self, e: float) -> float:
+        """Batteries charge slower when nearly full: from charge_taper_from_pct the power drops linearly
+        to a quarter of the maximum at soc_max_pct."""
+        if e <= self.taper_from or self.taper_from >= self.e_max:
+            return self.max_kwh
+        left = (self.e_max - e) / (self.e_max - self.taper_from)
+        return self.max_kwh * max(TAPER_MIN_SHARE, TAPER_MIN_SHARE + (1 - TAPER_MIN_SHARE) * left)
 
     def step(self, s: _Slot, e: float, action: str) -> tuple[float, float, float, float]:
         """One quarter: (new energy, cost, battery W (+ = charging), penalty).
@@ -463,12 +495,12 @@ class _Optimizer:
                 grid = s.net - discharged
                 power = -discharged * 4000
             else:
-                charged = min(-s.net, self.max_kwh, (self.e_max - e) / eta_in)
+                charged = min(-s.net, self.max_charge_kwh(e), (self.e_max - e) / eta_in)
                 e2 = e + charged * eta_in
                 grid = s.net + charged
                 power = charged * 4000
         elif action == CHARGE:
-            charged = min(self.max_kwh, (self.e_max - e) / self.eta_charge)
+            charged = min(self.max_charge_kwh(e), (self.e_max - e) / self.eta_charge)
             e2 = e + charged * self.eta_charge
             grid = s.net + charged
             power = charged * 4000
