@@ -173,6 +173,25 @@ def irradiance(now_ms: int, cfg: PlannerConfig, cache: Cache, fetch: bool = True
     return by_hour
 
 
+def daily_weather(cfg: PlannerConfig) -> dict[str, dict[str, float | None]]:
+    """Mean temperature (C) and solar radiation (MJ/m2) per local day: 14 days back and 7 ahead, for the
+    weekly review. Empty when the source cannot be reached."""
+    url = (
+        f'{OPEN_METEO_URL}?latitude={cfg.latitude}&longitude={cfg.longitude}'
+        '&daily=temperature_2m_mean,shortwave_radiation_sum&past_days=14&forecast_days=8'
+        f'&timezone={urllib.parse.quote(cfg.timezone, safe="")}'
+    )
+    try:
+        daily = _get_json(url)['daily']
+        return {
+            day: {'temp': daily['temperature_2m_mean'][i], 'straling': daily['shortwave_radiation_sum'][i]}
+            for i, day in enumerate(daily['time'])
+        }
+    except Exception as e:  # noqa: BLE001  the review then forecasts without temperature
+        log.warning('weer per dag niet bereikbaar: %s', type(e).__name__)
+        return {}
+
+
 def refresh(now_ms: int, cfg: PlannerConfig, cache: Cache) -> None:
     """Brings all caches up to date; can take seconds per source."""
     frank_prices(now_ms, cfg, cache)
