@@ -5,6 +5,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Solar learning is more robust: per hour over the last 14 days, only hours with the sun more than 5 degrees above
+  the horizon, readings above 1.2 x the installed kWp dropped, and a median of measured/forecast weighted by yield
+  instead of an average. It only learns from what the scripts already send (solar per quarter), never from Homey
+  Insights, and starts after 3 days of usable hours.
+- *Week* tab: a table with measured and forecast solar per day and the error in percent.
+- *Status* tab: while the old Laadplanner steers through `/api/ingest`, the check *sturing* is ok ("Laadplanner
+  stuurt") and the battery checks also read the old script's history.
+- Battery names from a link are matched case-insensitively ('Venus1' finds 'venus1'), aliases included, also on
+  `/api/v1/stap`; the answer uses the names the link sent.
+
 ## [1.0.1] - 2026-12-10
 
 ### Changed

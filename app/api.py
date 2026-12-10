@@ -312,7 +312,13 @@ def controles(feiten):
         staat = 'fout' if minuten > feiten['oud_min'] else 'ok'
         uit.append({'id': 'script', 'staat': staat, 'minuten': round(minuten)})
     geen_sturing = 'wacht' if minuten is None else 'waarschuwing'
-    uit.append({'id': 'sturing', 'staat': 'ok' if feiten['stuurt'] else geen_sturing})
+    if feiten['stuurt']:
+        uit.append({'id': 'sturing', 'staat': 'ok'})
+    elif minuten is not None and minuten <= feiten['oud_min']:
+        # no steps from the Accu-Uitvoerder, but data keeps coming in through /api/ingest: the old Laadplanner steers
+        uit.append({'id': 'sturing', 'staat': 'ok', 'bron': 'laadplanner'})
+    else:
+        uit.append({'id': 'sturing', 'staat': geen_sturing})
     uit.append({'id': 'profiel', 'staat': 'ok' if feiten['bevestigd'] else 'waarschuwing'})
     status = feiten['status'] if isinstance(feiten['status'], dict) else None
     if status is None:
@@ -320,6 +326,8 @@ def controles(feiten):
     else:
         uit.append({'id': 'meter', 'staat': 'ok' if status.get('net_w') is not None else 'waarschuwing'})
     gemeten = {a['naam']: a for a in (status or {}).get('accus') or [] if isinstance(a, dict)}
+    for naam, soc in (feiten.get('accu_meting') or {}).items():   # the old script reports in the history, not in status
+        gemeten.setdefault(naam, {'soc': soc})
     for naam in feiten['accus']:
         if naam in gemeten and gemeten[naam].get('soc') is not None:
             uit.append({'id': 'accu', 'staat': 'ok', 'naam': naam, 'soc': gemeten[naam]['soc']})
@@ -345,10 +353,17 @@ def api_status_lijst():
         bronnen, _ = kv_lees(con, sources.STATUS_KEY, {})
         bevestigd = bool(kv_lees(con, 'setup_klaar')[0])
         stuurt = sturing_staat(con)['stuurt']
+        accu_meting = {}
+        for b in cfg.batteries:
+            r = con.execute('SELECT t, soc FROM battery_reading WHERE name = ? AND soc IS NOT NULL '
+                            'ORDER BY t DESC LIMIT 1', (b.name,)).fetchone()
+            leeftijd = minuten_geleden(r['t']) if r else None
+            if leeftijd is not None and leeftijd <= conf.ONTVANGST_OUD_MIN:
+                accu_meting[b.name] = r['soc']
     feiten = {'versie': __version__, 'wachtwoord': bool(conf.WACHTWOORD), 'token': bool(conf.TOKEN),
               'ontvangst_min': minuten_geleden(laatste), 'oud_min': conf.ONTVANGST_OUD_MIN, 'stuurt': stuurt,
               'bevestigd': bevestigd, 'status': status, 'accus': [b.name for b in cfg.batteries],
-              'bronnen': bronnen or {}, 'fout': actuele_fout(fout, laatste)}
+              'bronnen': bronnen or {}, 'fout': actuele_fout(fout, laatste), 'accu_meting': accu_meting}
     if isinstance(status, dict):
         feiten['status'] = {**status, 'accus': eigen_accus(status, cfg)}
     return {'controles': controles(feiten)}

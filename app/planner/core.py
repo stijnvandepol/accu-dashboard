@@ -22,6 +22,7 @@ from datetime import tzinfo
 
 from .config import BatteryConfig, PlannerConfig, solar_start_factor
 from .timeutil import (
+    DAY_MS,
     HOUR_MS,
     QUARTER_MS,
     format_minute,
@@ -32,6 +33,8 @@ from .timeutil import (
     local_hour,
     parse_minute,
     round_to,
+    sun_elevation,
+    to_datetime,
 )
 
 # Actions of the protocol (docs/OPDRACHT.md, paragraph 7)
@@ -44,6 +47,10 @@ SELL = 'VERKOPEN'  # plan action for discharging to the grid (only with allow_se
 DARK_W_M2 = 5  # below this irradiance a solar reading counts as 0 (inverters report nonsense at night)
 CALIBRATION_MIN_W_M2 = 50
 CALIBRATION_MIN_POINTS = 12
+CALIBRATION_MIN_DAYS = 3  # learning starts after this many days with usable hours
+CALIBRATION_DAYS = 14
+CALIBRATION_MIN_SUN_DEG = 5  # only hours with the sun this high above the horizon
+CALIBRATION_MAX_KWP_FACTOR = 1.2  # more than this times the installed power is nonsense
 VOLTAGE = 230
 SOLAR_LOG_ROWS = 960  # 10 days of quarters
 FULL_BELOW_W = 50  # a charge plan below this means the battery is full
@@ -196,7 +203,10 @@ def make_plan(inp: PlanInput) -> PlanResult:
     solar_log = _append_solar_log(inp.solar_log, quarter_start, inp.grid_w, inp.solar_w or 0, soc)
 
     irradiance = _Irradiance(inp.irradiance, cfg.solar_per_quarter)
-    pv_factor, calibration_points = calibrate_solar(solar_log, irradiance, solar_start_factor(cfg))
+    if cfg.solar_calibration == 'legacy':
+        pv_factor, calibration_points = calibrate_solar(solar_log, irradiance, solar_start_factor(cfg))
+    else:
+        pv_factor, calibration_points = calibrate_solar_robust(solar_log, irradiance, cfg)
     solar_now = 0 if (irradiance.available and irradiance.at(inp.now_ms) < DARK_W_M2) else (inp.solar_w or 0)
 
     efficiency, efficiency_source = learn_efficiency(inp.history, cfg)
@@ -360,6 +370,60 @@ def calibrate_solar(solar_log: Sequence[Sequence], irradiance: _Irradiance, star
     if points >= CALIBRATION_MIN_POINTS and total_irradiance > 0:
         return min(12, max(2, total_pv / total_irradiance)), points
     return start, points
+
+
+def _weighted_median(pairs: list[tuple[float, float]]) -> float:
+    """Median of (value, weight) pairs: the value where half of the total weight lies on either side."""
+    ordered = sorted(pairs)
+    half = sum(w for _, w in ordered) / 2
+    running = 0.0
+    for value, weight in ordered:
+        running += weight
+        if running >= half:
+            return value
+    return ordered[-1][0]
+
+
+def calibrate_solar_robust(
+    solar_log: Sequence[Sequence], irradiance: _Irradiance, cfg: PlannerConfig
+) -> tuple[float, int]:
+    """W solar per W/m2, learned from the last 14 days per hour: measured against forecast irradiance, only hours
+    with the sun above CALIBRATION_MIN_SUN_DEG, nonsense dropped (more than 1.2 x the installed power, when known),
+    and the median of measured/forecast weighted by yield instead of an average, so one odd hour or a cloudy
+    day with a wrong forecast does not move it. Nothing is learned before 3 days of usable hours."""
+    start = solar_start_factor(cfg)
+    if not solar_log:
+        return start, 0
+    newest = parse_minute(solar_log[-1][0])
+    oldest = newest - CALIBRATION_DAYS * DAY_MS
+    limit_w = cfg.pv_kwp * 1000 * CALIBRATION_MAX_KWP_FACTOR if cfg.pv_kwp > 0 else None
+    hours: dict[int, list[float]] = {}  # hour -> [sum of solar W, quarters]
+    for row in solar_log:
+        ms = parse_minute(row[0])
+        pv = row[2]
+        if ms < oldest or pv is None or pv < 0:
+            continue
+        if sun_elevation(ms, cfg.latitude, cfg.longitude) <= CALIBRATION_MIN_SUN_DEG:
+            continue
+        if limit_w is not None and pv > limit_w:
+            continue
+        slot = hours.setdefault(ms // HOUR_MS * HOUR_MS, [0.0, 0])
+        slot[0] += pv
+        slot[1] += 1
+    tz = get_tz(cfg.timezone)
+    ratios: list[tuple[float, float]] = []
+    days: set[str] = set()
+    for hour, (total, quarters) in hours.items():
+        if quarters < 4:
+            continue  # a partly measured hour says little
+        measured = total / quarters
+        forecast = irradiance.at(hour + HOUR_MS // 2)
+        if forecast > CALIBRATION_MIN_W_M2 and measured > 0:
+            ratios.append((measured / forecast, measured))
+            days.add(to_datetime(hour).astimezone(tz).strftime('%Y-%m-%d'))
+    if len(days) >= CALIBRATION_MIN_DAYS and len(ratios) >= CALIBRATION_MIN_POINTS:
+        return min(12, max(2, _weighted_median(ratios))), len(ratios)
+    return start, len(ratios)
 
 
 # ---------------------------------------------------------------------------

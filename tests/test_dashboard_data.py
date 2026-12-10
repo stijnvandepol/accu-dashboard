@@ -249,8 +249,19 @@ class StatusChecklist(unittest.TestCase):
 
     def test_warnings_for_open_points(self):
         states = self.states(wachtwoord=False, bevestigd=False, stuurt=False, fout='boom')
-        for key in (('wachtwoord', None), ('profiel', None), ('sturing', None), ('fout', None)):
+        for key in (('wachtwoord', None), ('profiel', None), ('fout', None)):
             self.assertEqual(states[key], 'waarschuwing', key)
+
+    def test_the_old_laadplanner_counts_as_steering_while_data_comes_in(self):
+        steering = [c for c in api.controles(self.facts(stuurt=False)) if c['id'] == 'sturing'][0]
+        self.assertEqual((steering['staat'], steering['bron']), ('ok', 'laadplanner'))
+        self.assertEqual(self.states(stuurt=False, ontvangst_min=90)[('sturing', None)], 'waarschuwing')
+        mine = [c for c in api.controles(self.facts()) if c['id'] == 'sturing'][0]
+        self.assertNotIn('bron', mine)
+
+    def test_battery_from_the_old_scripts_history_is_ok(self):
+        states = self.states(status={'net_w': 1, 'accus': []}, accu_meting={'accu-1': 64})
+        self.assertEqual(states[('accu', 'accu-1')], 'ok')
 
     def test_endpoint_answers_with_a_list(self):
         antwoord = api.api_status_lijst()
