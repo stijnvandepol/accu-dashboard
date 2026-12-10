@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-10
+
 ### Added
 - Supplier presets for a dynamic contract (`app/presets/leveranciers.json`): ANWB Energie, Zonneplan, easyEnergy,
   NextEnergy and Energiedirect. Choosing one in *Instellingen* sets the price source to day-ahead via EnergyZero and
