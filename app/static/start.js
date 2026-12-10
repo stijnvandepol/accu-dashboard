@@ -72,6 +72,41 @@
       keuze ? tekst('start.apparaten_klaar') : el('span'));
   }
 
+  async function profielStap(klaar, mag) {
+    const d = await haal('/api/instellingen');
+    const status = el('span', { className: 'kaart-sub' });
+    const voorbeeld = el('select', { disabled: !mag, 'aria-label': t('start.voorbeeld_aria') }, ...d.voorbeelden.map(x => el('option', { value: x.id, textContent: x.naam })));
+    const beschrijving = el('p', { className: 'kaart-sub' });
+    const toonBeschrijving = () => { const x = d.voorbeelden.find(y => y.id === voorbeeld.value); beschrijving.textContent = x ? x.beschrijving : ''; };
+    voorbeeld.addEventListener('change', toonBeschrijving); toonBeschrijving();
+    const laadKnop = el('button', { type: 'button', className: 'knop knop-hoofd', textContent: t('start.voorbeeld_laad'), disabled: !mag });
+    laadKnop.addEventListener('click', async () => {
+      if (!confirm(t('inst.bevestig_voorbeeld'))) return;
+      const r = await post('/api/instellingen', { voorbeeld: voorbeeld.value });
+      if (r.ok) laad(); else status.textContent = ((await r.json().catch(() => ({}))).fout) || ('HTTP ' + r.status);
+    });
+    const huidig = (d.profiel.batteries || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+    const max = d.velden.max_accus;
+    const aantal = el('select', { disabled: !mag, 'aria-label': t('start.aantal_aria') },
+      ...Array.from({ length: max }, (_, i) => el('option', { value: String(i + 1), textContent: String(i + 1), selected: i + 1 === huidig.length })));
+    const aantalKnop = el('button', { type: 'button', className: 'knop', textContent: t('start.aantal_zet'), disabled: !mag });
+    aantalKnop.addEventListener('click', async () => {
+      const n = Number(aantal.value), lijst = huidig.slice(0, n);
+      for (let k = 1; lijst.length < n; k++) {
+        const naam = 'accu-' + k;
+        if (!lijst.some(b => b.name === naam)) lijst.push({ name: naam, min_pct: 12, capacity_kwh: 5.12, max_w: 2500, controlled: true });
+      }
+      const r = await post('/api/instellingen', { profiel: { batteries: lijst }, bevestigd: true });
+      if (r.ok) laad(); else status.textContent = ((await r.json().catch(() => ({}))).fout) || ('HTTP ' + r.status);
+    });
+    return stap(2, klaar, 'start.profiel_kop', tekst('start.profiel_tekst'),
+      mag ? el('span') : tekst('start.script_na_wachtwoord'),
+      el('p', { className: 'knoppen' }, el('label', {}, t('start.voorbeeld_label') + ' ', voorbeeld), laadKnop),
+      beschrijving,
+      el('p', { className: 'knoppen' }, el('label', {}, t('start.aantal_label') + ' ', aantal), aantalKnop, status),
+      el('p', { className: 'knoppen' }, el('a', { className: 'knop', href: '#instellingen', textContent: t('start.naar_instellingen') })));
+  }
+
   async function laad() {
     const [sturing, status] = await Promise.all([haal('/api/sturing'), haal('/api/status')]);
     const staat = id => (status.controles.find(c => c.id === id) || {}).staat;
@@ -80,9 +115,8 @@
     // 1. password: without it the dashboard cannot change anything and cannot hand out the script
     kaarten.push(stap(1, sturing.kan_wijzigen, 'start.wachtwoord_kop', sturing.kan_wijzigen ? tekst('start.wachtwoord_ok') : tekst('start.wachtwoord_nodig')));
 
-    // 2. the profile
-    kaarten.push(stap(2, staat('profiel') === 'ok', 'start.profiel_kop', tekst('start.profiel_tekst'),
-      el('p', { className: 'knoppen' }, el('a', { className: 'knop knop-hoofd', href: '#instellingen', textContent: t('start.naar_instellingen') }))));
+    // 2. the profile: an example and the number of batteries, right here; everything else in the settings tab
+    kaarten.push(await profielStap(staat('profiel') === 'ok', sturing.kan_wijzigen));
 
     // 3. the script
     let koppeling = null;

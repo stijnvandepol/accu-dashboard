@@ -322,7 +322,7 @@
   "start.script_gezien": "Het script heeft zich recent gemeld.",
   "start.script_niet_gezien": "Het script heeft zich nog niet gemeld. Draai het één keer in Homey en kom hier terug.",
   "start.profiel_kop": "Huis en accu's",
-  "start.profiel_tekst": "Kies een voorbeeldprofiel of vul je eigen accu's, zekering en contract in. Het profiel is wat de planner gebruikt.",
+  "start.profiel_tekst": "Kies een voorbeeldprofiel als beginpunt en het aantal accu's. Zekering, capaciteit en contract pas je daarna aan in de instellingen. Het profiel is wat de planner gebruikt.",
   "start.naar_instellingen": "Naar de instellingen",
   "start.sturen_kop": "Proef of echt sturen",
   "start.sturen_tekst": "Het script begint als proef. Kijk op de Status-tab of alles groen is en bekijk het plan op de tab Nu. Zet daarna het sturen aan.",
@@ -349,5 +349,11 @@
   "inst.lev_aria": "Leverancier",
   "inst.lev_zet": "Opslag overnemen",
   "inst.lev_noot": "Zet de prijsbron op day-ahead via EnergyZero en neemt de inkoopvergoeding van deze leverancier over (gecontroleerd {datum}, incl. btw). Tarieven wijzigen: controleer bij je leverancier. Frank Energie kies je als prijsbron; bij Tibber vul je de opslag zelf in.",
-  "inst.lev_gezet": "Leverancier overgenomen"
+  "inst.lev_gezet": "Leverancier overgenomen",
+  "start.voorbeeld_aria": "Voorbeeldprofiel",
+  "start.voorbeeld_label": "Beginnen met",
+  "start.voorbeeld_laad": "Voorbeeld laden",
+  "start.aantal_aria": "Aantal accu's",
+  "start.aantal_label": "Aantal accu's",
+  "start.aantal_zet": "Aantal toepassen"
 }
