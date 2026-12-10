@@ -1,4 +1,4 @@
-"""Solar learning: per hour, sun above the horizon only, nonsense dropped, a weighted median, 3 days before it starts."""
+"""Solar learning: per hour, sun above the horizon, nonsense dropped, weighted median, 3 days before it starts."""
 
 import unittest
 from dataclasses import replace
