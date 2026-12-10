@@ -9,7 +9,8 @@ services:
     init: true             # stops cleanly and quickly
     environment:
       DASHBOARD_TOKEN: ${DASHBOARD_TOKEN:-}
-      DASHBOARD_WACHTWOORD: ${DASHBOARD_WACHTWOORD:-}   # leeg = dashboard zonder wachtwoord
+      DASHBOARD_URL: ${DASHBOARD_URL:-}                 # leeg = het adres uit je browser, voor in het script
+      DASHBOARD_WACHTWOORD: ${DASHBOARD_WACHTWOORD:-}   # aanbevolen: zonder wachtwoord geen Start-tab
       CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}               # leeg = wekelijkse controle met de eigen berekening
       CLAUDE_MODEL: ${CLAUDE_MODEL:-}
       DASHBOARD_LAT: ${DASHBOARD_LAT:-52.1}

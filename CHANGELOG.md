@@ -5,6 +5,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- `docker-compose.yml` passes `DASHBOARD_URL` on; `.env.example` explains the generated token and `DASHBOARD_URL`.
+
 ## [1.0.0] - 2026-12-10
 
 ### Added
