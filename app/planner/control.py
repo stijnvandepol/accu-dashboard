@@ -17,7 +17,7 @@ from typing import Any
 
 from . import advice, sources
 from . import score as score_log
-from .config import PlannerConfig
+from .config import PlannerConfig, battery_name
 from .core import AUTO, BatteryState, PlanError, PlanInput, PlanResult, make_plan
 from .shadow import Connect, DbCache, KvRead, KvWrite, _history, load_config
 from .timeutil import QUARTER_MS, format_minute, get_tz, parse_iso, round_to
@@ -198,6 +198,20 @@ def _plan_input(
     )
 
 
+def _own_names(measurement: dict, cfg: PlannerConfig) -> tuple[dict, dict[str, str]]:
+    """The measurement with the batteries under the profile's names (case does not matter, aliases count), and
+    the names as the link sent them, to answer in the link's own words. Unknown names stay as they are."""
+    own: list[Any] = []
+    sent: dict[str, str] = {}
+    for b in measurement['accus']:
+        name = battery_name(cfg, b.get('naam')) if isinstance(b, dict) else None
+        if name:
+            sent[name] = b['naam']
+            b = {**b, 'naam': name}
+        own.append(b)
+    return {**measurement, 'accus': own}, sent
+
+
 def _solar_w(measurement: dict) -> float:
     return sum(_number(z.get('w')) or 0 for z in measurement.get('zon') or [] if isinstance(z, dict))
 
@@ -335,11 +349,14 @@ def step(
     with connect() as con:
         cfg = load_config(con, kv_read, kv_write, latitude, longitude)
         cfg = cfg.with_overrides(kv_read(con, 'config')[0])  # settings last tuned by the weekly review
+        original = measurement
+        measurement, sent_names = _own_names(measurement, cfg)
+        request = {**request, 'meting': measurement}
         state = read_state(con, kv_read, now)
         history, solar_log = _history(con, quarter, cfg.log_batteries)
         kv_write(con, 'control_pending', False)  # this answer carries the current strategy and override
         if measured_now:
-            kv_write(con, 'last_measurement', {'t': now, 'meting': measurement})
+            kv_write(con, 'last_measurement', {'t': now, 'meting': original})  # in the link's own names
     strategy, override = state['strategie'], state['override']
     if strategy == STRATEGY_SOLAR:
         cfg = replace(cfg, grid_charging=False)
@@ -363,6 +380,10 @@ def step(
     answer = _response(now, cfg, strategy, result) | {'override': override}
     if state['sturen'] is not None:  # additive field: a script that does not know it keeps its own LIVE
         answer['sturen'] = state['sturen']
+    for command in answer['opdrachten']:  # the link knows its batteries by the names it sent
+        command['naam'] = sent_names.get(command['naam'], command['naam'])
+    if answer['plan'] and isinstance(answer['plan'][0][-1], dict):
+        answer['plan'][0][-1] = {sent_names.get(n, n): a for n, a in answer['plan'][0][-1].items()}
     return answer, _storage_packet(now, quarter, request, cfg, result, link)
 
 

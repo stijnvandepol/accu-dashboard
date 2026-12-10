@@ -355,5 +355,12 @@
   "start.voorbeeld_laad": "Load example",
   "start.aantal_aria": "Number of batteries",
   "start.aantal_label": "Number of batteries",
-  "start.aantal_zet": "Apply number"
+  "start.aantal_zet": "Apply number",
+  "status.c.sturing.laadplanner": "The Laadplanner is steering (through the old script)",
+  "week.zon_kop": "Solar per day: measured and forecast",
+  "week.zon_sub": "Last 14 full days. The error is how far the forecast was from the measurement; closer to 0% is better.",
+  "week.zon_gemeten": "Measured",
+  "week.zon_voorspeld": "Forecast",
+  "week.zon_fout": "Error",
+  "week.zon_geen": "No full days with a forecast yet."
 }

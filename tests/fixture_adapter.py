@@ -85,7 +85,7 @@ def plan_input(fixture: dict[str, Any]) -> PlanInput:
     previous = store.get('laadplan_actie', {})
     return PlanInput(
         now_ms=parse_iso(inv['nu']),
-        config=PlannerConfig().with_overrides(store.get('lp_config')),
+        config=PlannerConfig(solar_calibration='legacy').with_overrides(store.get('lp_config')),
         prices=frank_prices(api),
         price_forecast=price_forecast(api),
         irradiance=irradiance(api),

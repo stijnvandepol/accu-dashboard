@@ -66,6 +66,9 @@ class PlannerConfig:
     roof_azimuth: float = -30  # 0 = south, -90 = east
     pv_factor_start: float = 6.75  # W solar per W/m2 irradiance until learned
     pv_kwp: float = 0  # installed solar power (kWp), 0 = unknown; when set it replaces pv_factor_start as the start
+    solar_calibration: str = (
+        'robust'  # 'legacy' = the reference script's average over all quarters (kept for the fixtures)
+    )
     main_fuse_a: float = 25
     fuse_margin: float = 0.9
     min_charge_w: float = 300  # less room on the fuse: do not charge
@@ -140,14 +143,16 @@ class PlannerConfig:
 
 
 def battery_name(config: PlannerConfig, name: Any) -> str | None:
-    """The logical battery name for a name a source sends: the profile's own name, or an alias of it.
-    None for a battery the profile does not know."""
+    """The logical battery name for a name a source sends: the profile's own name, or an alias of it, in any case
+    ('Venus1' from Homey finds 'venus1'). None for a battery the profile does not know."""
     if not isinstance(name, str):
         return None
-    if name in {b.name for b in config.batteries}:
-        return name
-    target = config.battery_aliases.get(name.strip().lower())
-    return target if target in {b.name for b in config.batteries} else None
+    known = {b.name.lower(): b.name for b in config.batteries}
+    key = name.strip().lower()
+    if key in known:
+        return known[key]
+    target = {a.strip().lower(): t for a, t in config.battery_aliases.items()}.get(key)
+    return target if target in known.values() else None
 
 
 def _number(value: Any) -> float | None:

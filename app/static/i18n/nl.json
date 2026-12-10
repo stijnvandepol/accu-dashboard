@@ -355,5 +355,12 @@
   "start.voorbeeld_laad": "Voorbeeld laden",
   "start.aantal_aria": "Aantal accu's",
   "start.aantal_label": "Aantal accu's",
-  "start.aantal_zet": "Aantal toepassen"
+  "start.aantal_zet": "Aantal toepassen",
+  "status.c.sturing.laadplanner": "De Laadplanner stuurt aan (via het oude script)",
+  "week.zon_kop": "Zon per dag: gemeten en voorspeld",
+  "week.zon_sub": "Laatste 14 volledige dagen. De fout is hoe ver de voorspelling van de meting af zat; dichter bij 0% is beter.",
+  "week.zon_gemeten": "Gemeten",
+  "week.zon_voorspeld": "Voorspeld",
+  "week.zon_fout": "Fout",
+  "week.zon_geen": "Nog geen volledige dagen met een voorspelling."
 }

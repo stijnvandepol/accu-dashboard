@@ -258,6 +258,11 @@
       $('t-week').replaceChildren();
     }
 
+    // zon per dag: gemeten tegenover voorspeld, zodat je ziet of de voorspelling beter wordt
+    const zonDagen = Object.keys(d.score || {}).filter(dag => d.score[dag].n >= 80 && d.score[dag].vPv > 0).sort().slice(-14);
+    $('t-zon').replaceChildren(...(zonDagen.length ? [G.tabel([t('week.dag'), t('week.zon_gemeten'), t('week.zon_voorspeld'), t('week.zon_fout')],
+      zonDagen.map(dag => { const x = d.score[dag]; return [kort(dag), kwh(x.pv), kwh(x.vPv), (x.vPv - x.pv >= 0 ? '+' : '') + nl((x.vPv - x.pv) / Math.max(x.pv, 0.1) * 100, 0) + '%']; }))] : [el('p', { className: 'kaart-sub', textContent: t('week.zon_geen') })]));
+
     // wekelijkse controle: wie hem deed, het verbruiksmodel en wat er is bijgesteld
     const m = w && w.verbruikModel;
     $('controle-sub').textContent = d.claude ? t('controle.met_claude') : t('controle.eigen');
@@ -351,7 +356,7 @@
     $('status-sub').textContent = open ? t('status.sub', { aantal: open }) : t('status.alles_goed');
     $('controles').replaceChildren(...lijst.map(c => {
       const bron = c.id === 'bron' && c.naam ? NAMEN(c.naam) : c.naam;
-      const sleutel = c.id === 'script' && c.minuten == null ? 'status.c.script.nooit' : 'status.c.' + c.id + '.' + c.staat;
+      const sleutel = c.id === 'script' && c.minuten == null ? 'status.c.script.nooit' : 'status.c.' + c.id + '.' + (c.bron || c.staat);
       const tekst = t(sleutel, { ...c, naam: bron, fout: c.fout || '', soc: c.soc != null ? nl(c.soc, 0) : '' });
       const rij = el('li', { className: 'controle ' + c.staat },
         el('span', { className: 'icoon', textContent: ICOON[c.staat], title: t('status.staat.' + c.staat) }),

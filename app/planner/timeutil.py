@@ -95,3 +95,15 @@ def local_hour(ms: int, tz: tzinfo) -> int:
 
 def is_weekend(ms: int, tz: tzinfo) -> bool:
     return to_datetime(ms).astimezone(tz).weekday() >= 5
+
+
+def sun_elevation(ms: int, latitude: float, longitude: float) -> float:
+    """Height of the sun above the horizon in degrees (an approximation, plenty to tell day from night).
+    `ms` is the start of a quarter or hour; the middle of a quarter is used."""
+    day_of_year = datetime.fromtimestamp(ms / 1000, UTC).timetuple().tm_yday
+    declination = math.radians(23.44) * math.sin(math.radians(360 / 365 * (284 + day_of_year)))
+    solar_hour = (ms / 3_600_000 + 0.125) % 24 + longitude / 15
+    angle = math.radians(15 * (solar_hour - 12))
+    lat = math.radians(latitude)
+    s = math.sin(lat) * math.sin(declination) + math.cos(lat) * math.cos(declination) * math.cos(angle)
+    return math.degrees(math.asin(max(-1.0, min(1.0, s))))

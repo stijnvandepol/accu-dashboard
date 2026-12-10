@@ -201,6 +201,21 @@ class Step(ServerCase):
         self.assertEqual(first[7], {o['naam']: o['actie'] for o in answer['opdrachten']})
         self.assertEqual(len(answer['plan'][1]), 7)
 
+    def test_battery_names_in_any_case_and_aliases_get_an_answer_in_the_links_own_names(self):
+        fixture = fa.load('winter_avondpiek_middag')
+        self.prepare(fixture)
+        request = step_request(fixture)
+        sent = {b['naam']: b['naam'].upper() for b in request['meting']['accus']}
+        for b in request['meting']['accus']:
+            b['naam'] = sent[b['naam']]
+        status, answer = self.post(request, fa.parse_iso(fixture['invoer']['nu']))
+        self.assertEqual(status, 200, answer)
+        self.assertTrue({o['naam'] for o in answer['opdrachten']} <= set(sent.values()))
+        self.assertEqual(set(answer['plan'][0][7]), {o['naam'] for o in answer['opdrachten']})
+        with storage.db() as con:  # stored under the profile's names
+            stored = {r[0] for r in con.execute('SELECT DISTINCT name FROM battery_reading')}
+        self.assertTrue(stored and not any(n.isupper() for n in stored), stored)
+
     def test_dashboard_storage_is_filled(self):
         fixture, _, answer = self.run_fixture('winter_avondpiek_middag')
         quarter = step_request(fixture)['kwartier']
