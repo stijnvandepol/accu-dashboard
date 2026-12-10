@@ -6,6 +6,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- README: a FAQ with honest answers on savings, risks, fallback, privacy and contracts.
 - `docs/protocol-v1.md`: the link protocol on one page. README: install and Homey chapters follow the Start tab.
 - Day/night tariff next to the fixed tariff: `fixed_price_night` (0 = one price all day), `night_start_hour` and
   `night_end_hour` in the profile; the weekend counts as night. The plan and the dashboard use the right price per

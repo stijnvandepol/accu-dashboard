@@ -210,6 +210,32 @@ With the container in control you can steer it yourself:
 
 Every chart has a *Tabel* button with the same numbers.
 
+## FAQ
+
+**How much will it save?** That depends on your contract, your consumption and your battery, and I do not promise a
+number. The *Week* tab shows what the plan saved against doing nothing, calculated from your own measurements. Run it
+as a trial for a few weeks and judge from that.
+
+**Can it damage my battery or my fuse?** The container only advises. The Homey script keeps its own safety rules
+(fuse per phase, reserve, cold) and they always win over the container. Start with `LIVE = false`, which commands
+nothing, and read the output before you switch. You use this at your own risk; see the licence.
+
+**What if the container is down?** The script uses the plan it received last (at most two hours old), then puts the
+batteries on AUTO (zero on the meter) and posts a notification.
+
+**Does it need the internet?** For prices, the price forecast and the weather: yes. The Homey link stays on your
+network. Nothing of yours is sent to a cloud service of this project; there is none. The optional weekly review with
+Claude sends consumption and settings to Anthropic, and only if you set `CLAUDE_API_KEY`.
+
+**Which contracts work?** Frank Energie, any dynamic contract through day-ahead prices with your own markup and
+tax, and a fixed tariff, optionally with a night price. There are no presets per supplier yet.
+
+**My battery is not a Marstek.** Try the driver `homey_target_power` as a trial, or write a driver of a few lines
+(see [`CONTRIBUTING.md`](CONTRIBUTING.md)). Report what you find, with the app and the battery, in an issue.
+
+**Do I have to use the dashboard in Dutch?** No: the dashboard follows the language of your browser (Dutch or
+English). Some texts that the server makes itself, such as the names of settings, are still Dutch.
+
 ## Security
 
 - **Dashboard:** set `DASHBOARD_WACHTWOORD` and the browser asks for a password before it shows anything. Without
