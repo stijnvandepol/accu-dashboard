@@ -16,6 +16,7 @@
     ],
     "battery_aliases": {},
     "main_fuse_a": 25,
+    "pv_kwp": 0,
     "roof_tilt": 30,
     "roof_azimuth": 0,
     "hardware_min_pct": 10,

@@ -68,6 +68,7 @@ class Invalid(ValueError):
 # editable number fields of the profile: (low, high, label)
 PROFILE_NUMBERS: dict[str, tuple[float, float, str]] = {
     'main_fuse_a': (6, 80, 'Hoofdzekering per fase (A)'),
+    'pv_kwp': (0, 100, 'Vermogen van de zonnepanelen (kWp, 0 = onbekend: de planner leert het)'),
     'roof_tilt': (0, 90, 'Helling van de panelen (graden)'),
     'roof_azimuth': (-180, 180, 'Richting van de panelen (0 = zuid, -90 = oost, 90 = west)'),
     'hardware_min_pct': (0, 50, 'Ondergrens die de accu zelf bewaakt (%)'),

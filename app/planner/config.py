@@ -65,6 +65,7 @@ class PlannerConfig:
     roof_tilt: float = 30
     roof_azimuth: float = -30  # 0 = south, -90 = east
     pv_factor_start: float = 6.75  # W solar per W/m2 irradiance until learned
+    pv_kwp: float = 0  # installed solar power (kWp), 0 = unknown; when set it replaces pv_factor_start as the start
     main_fuse_a: float = 25
     fuse_margin: float = 0.9
     min_charge_w: float = 300  # less room on the fuse: do not charge
@@ -158,6 +159,15 @@ def _number(value: Any) -> float | None:
 
 def reference_household() -> PlannerConfig:
     return PlannerConfig()
+
+
+PV_PERFORMANCE_RATIO = 0.8  # real yield per kWp relative to the label, as a starting point only
+
+
+def solar_start_factor(config: PlannerConfig) -> float:
+    """W solar per W/m2 irradiance before anything is learned: from the installed kWp when known (1 kWp gives
+    1 W per W/m2 at best), otherwise the fixed start value. The planner keeps learning the real value."""
+    return config.pv_kwp * PV_PERFORMANCE_RATIO if config.pv_kwp > 0 else config.pv_factor_start
 
 
 def to_dict(config: PlannerConfig) -> dict[str, Any]:

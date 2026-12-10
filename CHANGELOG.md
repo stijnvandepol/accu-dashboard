@@ -6,6 +6,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Profile field `pv_kwp` (installed solar power, 0 = unknown). When set it replaces the fixed start value of the
+  solar factor (kWp x 0.8); the planner keeps learning the real yield as before. One value for the whole installation,
+  with the one roof direction of the profile: separate roof groups with their own direction are not supported yet.
+  With 0 the plans are unchanged (fixtures still match).
 - Discovery of Homey devices: start the script with the argument `ontdek` and it reports the names, classes and
   capabilities of your devices to `POST /api/v1/ontdek`. In the tab *Start* you pick the meter, the solar inverters and
   the batteries (suggestions are guessed); the container then writes `METER`, `SOLAR` and `BATTERIES` into the script it
