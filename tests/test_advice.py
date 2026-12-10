@@ -11,7 +11,8 @@ import fixture_adapter as fa
 os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
 os.environ.setdefault('DASHBOARD_TOKEN', 'test')
 os.environ.setdefault('DASHBOARD_SCHADUW', '0')
-import server  # noqa: E402
+import ingest  # noqa: E402
+import storage  # noqa: E402
 from planner import advice, control, settings, sources  # noqa: E402
 from planner.timeutil import QUARTER_MS, format_minute, parse_minute  # noqa: E402
 from test_control import ServerCase, offline, step_request  # noqa: E402
@@ -52,15 +53,15 @@ class InTheAnswer(ServerCase):
     def answer(self, fixture: dict, on: bool) -> dict:
         self.prepare(fixture)
         now = fa.parse_iso(fixture['invoer']['nu'])
-        with server.db() as con:
-            profile = replace(settings.read_profile(con, server.kv_lees), heating_advice=on)
-            server.kv_zet(con, settings.PROFILE_KEY, settings.to_dict(profile))
+        with storage.db() as con:
+            profile = replace(settings.read_profile(con, storage.kv_lees), heating_advice=on)
+            storage.kv_zet(con, settings.PROFILE_KEY, settings.to_dict(profile))
         with (
             offline(),
             mock.patch.object(control, '_now_ms', return_value=now),
             mock.patch.object(sources.log, 'warning'),
         ):
-            return server.api_stap(step_request(fixture))
+            return ingest.api_stap(step_request(fixture))
 
     def test_off_by_default_and_never_touches_the_commands(self):
         fixture = fa.load('winter_avondpiek_middag')

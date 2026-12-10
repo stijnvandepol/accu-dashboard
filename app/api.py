@@ -1,0 +1,269 @@
+"""What the dashboard reads: one function per /api/... path, returning plain dicts."""
+
+import json
+import logging
+import os
+import time
+from datetime import datetime, timedelta, timezone
+
+import conf
+from ingest import capaciteit, eigen_accus, sturing_staat, weekcontrole
+from planner import __version__, control, settings, shadow, sources
+from storage import _lock, dag_grenzen, db, kv_lees, kv_zet, lokale_dag, minuten_geleden
+
+log = logging.getLogger('laadplanner')
+
+# ---------------------------------------------------------------------
+# Werkelijk verbruik per kwartier
+# ---------------------------------------------------------------------
+def met_verbruik(rijen):
+    """Rekent per kwartier het werkelijke huisverbruik en de kosten uit, uit het verschil in tellerstanden.
+    verbruik = van het net - naar het net + uit de accu's - in de accu's + opwek."""
+    uit = []
+    vorige = None
+    for r in rijen:
+        d = dict(r)
+        d['verbruik_w'] = None
+        d['afn_kwh'] = d['ter_kwh'] = None
+        if vorige and vorige['afn'] is not None and d['afn'] is not None:
+            dt = (datetime.fromisoformat(d['t']) - datetime.fromisoformat(vorige['t'])).total_seconds()
+            if 840 <= dt <= 960:
+                tellers = ['afn', 'ter', 'in1', 'uit1', 'in2', 'uit2']
+                if all(vorige[k] is not None and d[k] is not None for k in tellers):
+                    da = d['afn'] - vorige['afn']
+                    dter = d['ter'] - vorige['ter']
+                    accu = ((d['uit1'] - vorige['uit1']) + (d['uit2'] - vorige['uit2'])
+                            - (d['in1'] - vorige['in1']) - (d['in2'] - vorige['in2']))
+                    pv = (vorige['pv_w'] or 0) / 1000 * 0.25
+                    v = da - dter + accu + pv
+                    if 0 <= da < 5 and 0 <= dter < 5 and -0.2 <= v < 5:
+                        d['verbruik_w'] = round(max(0, v) * 4000)
+                        d['afn_kwh'] = round(da, 3)
+                        d['ter_kwh'] = round(dter, 3)
+        uit.append(d)
+        vorige = d
+    # de tellerstanden horen bij het begin van het kwartier: verbruik schuift een kwartier terug
+    for i in range(len(uit) - 1):
+        uit[i]['verbruik_w'] = uit[i + 1]['verbruik_w']
+        uit[i]['afn_kwh'] = uit[i + 1]['afn_kwh']
+        uit[i]['ter_kwh'] = uit[i + 1]['ter_kwh']
+    if uit:
+        uit[-1]['verbruik_w'] = uit[-1]['afn_kwh'] = uit[-1]['ter_kwh'] = None
+    return uit
+
+def actuele_fout(fout, laatste_ontvangst):
+    """De laatste fout, alleen als hij niet achterhaald is. Een fout van het oude Homey-script begint met zijn
+    tijd; is die ouder dan de laatste geslaagde ontvangst (op de marge van een run na), dan ging het daarna weer
+    goed. Een fout zonder tijd (een waarschuwing van het plan) wordt bij elke ontvangst vervangen en is dus actueel."""
+    if not isinstance(fout, str) or not fout.strip():
+        return None
+    try:
+        t = datetime.fromisoformat(fout[:24].replace('Z', '+00:00'))
+    except ValueError:
+        return fout
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    try:
+        ontvangen = datetime.fromisoformat(laatste_ontvangst)
+    except (TypeError, ValueError):
+        return fout
+    return fout if (t - ontvangen).total_seconds() > -conf.FOUT_SAMEN_S else None
+
+def api_nu():
+    with db() as con:
+        cfg = settings.read_profile(con, kv_lees)
+        plan, plan_t = kv_lees(con, 'plan')
+        status, _ = kv_lees(con, 'status')
+        fout, _ = kv_lees(con, 'fout')
+        laatste, _ = kv_lees(con, 'laatste_ontvangst')
+        score, _ = kv_lees(con, 'score', {})
+        model, _ = kv_lees(con, 'model')
+        vandaag = lokale_dag(datetime.now(timezone.utc))
+        van, _tot = dag_grenzen(vandaag)
+        # de laatste 12 uur aan metingen, voor de grafiek naast het plan
+        sinds = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime('%Y-%m-%dT%H:%M')
+        rijen = met_verbruik(con.execute('SELECT * FROM kwartier WHERE t >= ? ORDER BY t', (sinds,)).fetchall())
+    if isinstance(status, dict):   # ook een status die bewaard is voor de namen gelijkgetrokken werden
+        status = {**status, 'accus': eigen_accus(status, cfg)}
+    model = {**model, 'cap_kwh': capaciteit(cfg)} if isinstance(model, dict) else model
+    capaciteiten = {b.name: b.capacity_kwh for b in cfg.batteries}
+    return {'nu': datetime.now(timezone.utc).isoformat(), 'laatste_ontvangst': laatste, 'status': status,
+            'fout': actuele_fout(fout, laatste), 'plan': plan, 'model': model, 'vandaag': vandaag,
+            'capaciteiten': capaciteiten, 'score_vandaag': (score or {}).get(vandaag), 'recent': rijen}
+
+def vergelijking(metingen, voorspelling):
+    """Werkelijk tegenover voorspeld, per soort alleen over de kwartieren die gemeten zijn. De voorspelling voor
+    de hele dag staat er los naast: een dag die nog bezig is, is anders altijd te hoog voorspeld."""
+    vsp = {r['t']: r for r in voorspelling}
+
+    def kwh(rijen, veld):
+        waarden = [r[veld] for r in rijen if r.get(veld) is not None]
+        return round(sum(waarden) / 4000, 2) if waarden else None
+
+    def soort(veld):   # 'verbruik_w' en 'pv_w' heten in de metingen en in de voorspelling hetzelfde
+        gemeten = [r for r in metingen if r.get(veld) is not None]
+        werkelijk = kwh(gemeten, veld)
+        zelfde = kwh([vsp[r['t']] for r in gemeten if r['t'] in vsp], veld)
+        afwijking = round((zelfde - werkelijk) / werkelijk * 100) if zelfde is not None and werkelijk else None
+        return {'kwartieren': len(gemeten), 'werkelijk': werkelijk, 'voorspeld': zelfde,
+                'afwijking_pct': afwijking, 'voorspeld_dag': kwh(list(vsp.values()), veld)}
+
+    return {'verbruik': soort('verbruik_w'), 'opwek': soort('pv_w')}
+
+def api_dag(dag):
+    """Eén lokale kalenderdag. Zonder datum de dag van vandaag; een datum zonder gegevens geeft een lege dag,
+    nooit een andere dag; iets dat geen datum is, is een fout van de vrager."""
+    if dag is None:
+        dag = lokale_dag(datetime.now(timezone.utc))
+    try:
+        datetime.strptime(dag, '%Y-%m-%d')
+    except (TypeError, ValueError):
+        raise control.BadRequest('geen geldige datum (JJJJ-MM-DD)') from None
+    van, tot = dag_grenzen(dag)
+    with db() as con:
+        rijen = con.execute('SELECT * FROM kwartier WHERE t >= ? AND t <= ? ORDER BY t', (van, tot)).fetchall()
+        # voorspelling gemaakt op deze dag; anders die van de dag ervoor
+        vorige_dag = (datetime.strptime(dag, '%Y-%m-%d') - timedelta(days=1)).strftime('%Y-%m-%d')
+        bron = None
+        for d in (dag, vorige_dag):
+            vsp = con.execute('SELECT * FROM voorspelling WHERE dag = ? AND t >= ? AND t < ? ORDER BY t',
+                              (d, van, tot)).fetchall()
+            if vsp:
+                bron = d
+                break
+        score, _ = kv_lees(con, 'score', {})
+        dagen = [r[0] for r in con.execute(
+            "SELECT DISTINCT substr(t, 1, 10) FROM kwartier ORDER BY 1").fetchall()]
+    metingen = [r for r in met_verbruik(rijen) if r['t'] < tot]
+    voorspelling = [dict(r) for r in vsp] if bron else []
+    return {'dag': dag, 'van': van, 'tot': tot, 'metingen': metingen, 'leeg': not metingen and not voorspelling,
+            'voorspelling': voorspelling, 'voorspelling_van': bron,
+            'vergelijking': vergelijking(metingen, voorspelling),
+            'score': (score or {}).get(dag), 'eerste_dag': dagen[0] if dagen else None}
+
+def api_week():
+    with db() as con:
+        score, _ = kv_lees(con, 'score', {})
+        verslag, _ = kv_lees(con, 'week')
+        week_log, _ = kv_lees(con, 'week_log', [])
+        config_log, _ = kv_lees(con, settings.LOG_KEY, [])
+        homey = control.homey_owns_learning(con, kv_lees, int(time.time() * 1000))
+    return {'score': score or {}, 'week': verslag, 'week_log': week_log or [],
+            'config_log': (config_log or [])[-20:], 'claude': bool(conf.CLAUDE_API_KEY),
+            'kan_draaien': bool(conf.WACHTWOORD) and not homey}
+
+def voorbeeldprofielen():
+    uit = {}
+    for bestand in sorted(os.listdir(conf.PROFIELEN)) if os.path.isdir(conf.PROFIELEN) else []:
+        if bestand.endswith('.json'):
+            with open(os.path.join(conf.PROFIELEN, bestand), encoding='utf-8') as f:
+                uit[bestand[:-5]] = json.load(f)
+    return uit
+
+def api_instellingen():
+    with db() as con:
+        profiel = settings.read_profile(con, kv_lees)
+        waarden = settings.tunable_values(profiel, kv_lees(con, 'config')[0])
+        logboek, _ = kv_lees(con, settings.LOG_KEY, [])
+        strategie = control.read_state(con, kv_lees)['strategie']
+        bevestigd = bool(kv_lees(con, 'setup_klaar')[0])
+        stuurt = sturing_staat(con)['stuurt']
+        homey_leert = control.homey_owns_learning(con, kv_lees, int(time.time() * 1000))
+    veld = lambda grenzen: {k: {'min': v[0], 'max': v[1], 'label': v[2]} for k, v in grenzen.items()}  # noqa: E731
+    return {
+        'profiel': settings.profile_view(profiel),
+        'velden': {'getallen': veld(settings.PROFILE_NUMBERS), 'vinkjes': settings.PROFILE_FLAGS,
+                   'keuzes': {k: {'label': v[0], 'opties': v[1]} for k, v in settings.PROFILE_CHOICES.items()},
+                   'accu': veld(settings.BATTERY_NUMBERS), 'max_accus': settings.MAX_BATTERIES},
+        'instellingen': [{'naam': t.key, 'waarde': waarden[t.key], 'standaard': t.default, 'min': t.low, 'max': t.high}
+                         for t in settings.TUNABLES],
+        'strategie': strategie,
+        'voorbeelden': [{'id': k, 'naam': v.get('naam', k), 'beschrijving': v.get('beschrijving', '')}
+                        for k, v in voorbeeldprofielen().items()],
+        'logboek': (logboek or [])[-30:],
+        'kan_wijzigen': bool(conf.WACHTWOORD),
+        'bevestigd': bevestigd,
+        'stuurt': stuurt,
+        'homey_leert': homey_leert,
+    }
+
+def api_export():
+    with db() as con:
+        return settings.export(con, kv_lees, control.read_state(con, kv_lees)['strategie'])
+
+def api_instellingen_zet(p):
+    """Wijzigen vanuit het dashboard: profiel, planner-instellingen, een import of een voorbeeldprofiel.
+    Alles of niets: bij een fout wordt er niets opgeslagen."""
+    nu_ms = int(time.time() * 1000)
+    with _lock, db() as con:
+        if 'voorbeeld' in p or 'importeer' in p:
+            if 'voorbeeld' in p:
+                data = voorbeeldprofielen().get(str(p['voorbeeld']))
+                if data is None:
+                    raise settings.Invalid('onbekend voorbeeldprofiel')
+                waarom = f'voorbeeldprofiel {p["voorbeeld"]}'
+            else:
+                data, waarom = p['importeer'], 'import'
+            settings.import_(con, kv_lees, kv_zet, data, 'handmatig', waarom, nu_ms)
+            if data.get('strategie') in control.STRATEGIES:
+                control.set_state(con, kv_lees, kv_zet, {'strategie': data['strategie']}, 'dashboard')
+        else:
+            if not any(k in p for k in ('profiel', 'instellingen', 'bevestigd')):
+                raise settings.Invalid('geef profiel of instellingen')
+            waarden = settings.checked_tunables(p.get('instellingen') or {})
+            profiel = settings.read_profile(con, kv_lees)
+            geldend = settings.tunable_values(profiel, kv_lees(con, 'config')[0])
+            if isinstance(p.get('profiel'), dict):
+                settings.write_profile(con, kv_lees, kv_zet, p['profiel'], 'handmatig', None, nu_ms)
+            if waarden:
+                settings.write_config(con, kv_lees, kv_zet, waarden, 'handmatig', None, nu_ms, geldend)
+        kv_zet(con, 'setup_klaar', True)
+        kv_zet(con, 'control_pending', True)   # de koppeling krijgt bij de volgende status een nieuw plan
+    log.info('instellingen gewijzigd vanuit het dashboard')
+    return api_instellingen()
+
+def api_weekcontrole(_p):
+    """De weekcontrole nu draaien, vanuit het dashboard."""
+    return {'week': weekcontrole(handmatig=True)}
+
+def api_schaduw():
+    with db() as con:
+        samenvatting = shadow.summary(con)
+        samenvatting['sources'], _ = kv_lees(con, sources.STATUS_KEY, {})
+    return samenvatting
+
+def api_health():
+    """Draait de server, en komt er nog data binnen? HTTP 200 zolang de database werkt;
+    'status' zegt of er iets aandacht vraagt (Homey stil, bron onbereikbaar, schaduwplan mislukt)."""
+    with db() as con:
+        laatste, _ = kv_lees(con, 'laatste_ontvangst')
+        bronnen, _ = kv_lees(con, sources.STATUS_KEY, {})
+        laatste_stap, _ = kv_lees(con, 'laatste_stap')
+        schaduw = con.execute('SELECT quarter, error FROM shadow ORDER BY quarter DESC LIMIT 1').fetchone()
+    leeftijd = minuten_geleden(laatste)
+    meldingen = []
+    if leeftijd is None:
+        meldingen.append('nog niets ontvangen van Homey')
+    elif leeftijd > conf.ONTVANGST_OUD_MIN:
+        meldingen.append(f'{leeftijd:g} minuten niets ontvangen van Homey')
+    if conf.SCHADUW_AAN:
+        meldingen += [f'{naam} niet bereikbaar: {b.get("error")}' for naam, b in (bronnen or {}).items()
+                      if b.get('failures')]
+        if schaduw and schaduw['error']:
+            meldingen.append(f'laatste schaduwplan mislukt: {schaduw["error"]}')
+    return {'ok': True, 'versie': __version__, 'status': 'waarschuwing' if meldingen else 'ok',
+            'meldingen': meldingen, 'laatste_ontvangst': laatste, 'ontvangst_minuten_geleden': leeftijd,
+            'schaduw': {'aan': conf.SCHADUW_AAN, 'laatste_kwartier': schaduw['quarter'] if schaduw else None},
+            'sturing': {'laatste_plan': laatste_stap, 'minuten_geleden': minuten_geleden(laatste_stap)},
+            'bronnen': bronnen}
+
+def api_model():
+    with db() as con:
+        config, _ = kv_lees(con, 'config', {})
+        profiel, _ = kv_lees(con, 'profiel')
+        model, _ = kv_lees(con, 'model')
+        week, _ = kv_lees(con, 'week')
+        n = con.execute('SELECT COUNT(*), MIN(t), MAX(t) FROM kwartier').fetchone()
+    return {'config': config, 'profiel': profiel, 'model': model,
+            'wijzigingen': (week or {}).get('wijzigingen'), 'waarom': (week or {}).get('waarom'),
+            'opslag': {'kwartieren': n[0], 'van': n[1], 'tot': n[2]}}

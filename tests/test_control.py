@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -20,7 +21,11 @@ import fixture_adapter as fa
 os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
 os.environ.setdefault('DASHBOARD_TOKEN', 'test')
 os.environ.setdefault('DASHBOARD_SCHADUW', '0')
+import api  # noqa: E402
+import conf  # noqa: E402
+import ingest  # noqa: E402
 import server  # noqa: E402
+import storage  # noqa: E402
 from planner import control, core, sources  # noqa: E402
 from planner.timeutil import QUARTER_MS, format_minute  # noqa: E402
 
@@ -80,7 +85,7 @@ class ServerCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        server.init_db()
+        storage.init_db()
         cls.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
@@ -92,11 +97,11 @@ class ServerCase(unittest.TestCase):
     def prepare(self, fixture: dict) -> None:
         """The database as it is after phase 1: history from Homey, cached sources, tuned settings."""
         store = fixture['invoer']['globals']
-        with server.db() as con:
+        with storage.db() as con:
             for table in ('kwartier', 'voorspelling', 'shadow'):
                 con.execute(f'DELETE FROM {table}')
             con.execute("DELETE FROM kv WHERE k LIKE 'source_%' OR k IN ('plan', 'status', 'config', 'strategy')")
-        server.verwerk(
+        ingest.verwerk(
             {
                 'historie': {'accu_log': store.get('accu_log') or [], 'lp_log': store.get('lp_log') or []},
                 'config': store.get('lp_config'),
@@ -109,10 +114,12 @@ class ServerCase(unittest.TestCase):
             for k, v in api.items()
             if k.startswith('frank:')
         }
-        with server.db() as con:
-            server.kv_zet(con, 'source_prices', prices)
-            server.kv_zet(con, 'source_forecast', {'t': now if forecast else 0, 'p': forecast or []})
-            server.kv_zet(con, 'source_irradiance', {'t': now, 'd': {str(k): v for k, v in fa.irradiance(api).items()}})
+        with storage.db() as con:
+            storage.kv_zet(con, 'source_prices', prices)
+            storage.kv_zet(con, 'source_forecast', {'t': now if forecast else 0, 'p': forecast or []})
+            storage.kv_zet(
+                con, 'source_irradiance', {'t': now, 'd': {str(k): v for k, v in fa.irradiance(api).items()}}
+            )
 
     def post(self, request: dict, now_ms: int) -> tuple[int, dict]:
         body = json.dumps(request).encode()
@@ -195,23 +202,23 @@ class Step(ServerCase):
     def test_dashboard_storage_is_filled(self):
         fixture, _, answer = self.run_fixture('winter_avondpiek_middag')
         quarter = step_request(fixture)['kwartier']
-        with server.db() as con:
+        with storage.db() as con:
             row = con.execute('SELECT * FROM kwartier WHERE t = ?', (quarter,)).fetchone()
-            plan, _ = server.kv_lees(con, 'plan')
-            status, _ = server.kv_lees(con, 'status')
+            plan, _ = storage.kv_lees(con, 'plan')
+            status, _ = storage.kv_lees(con, 'status')
         self.assertEqual(row['actie'], answer['plan'][0][1])
         self.assertIsNotNone(row['soc1'])
         self.assertIsNotNone(row['in2'])
         self.assertEqual(len(plan['slots']), len(answer['plan']))
         self.assertEqual(len(plan['slots'][0]), 8)
         self.assertEqual([a['naam'] for a in status['accus']], ['accu-1', 'accu-2'])
-        self.assertEqual(server.api_nu()['plan']['slots'][0][0], quarter)
+        self.assertEqual(api.api_nu()['plan']['slots'][0][0], quarter)
 
     def test_zero_on_the_meter_strategy(self):
         fixture = fa.load('winter_avondpiek_middag')
         self.prepare(fixture)
-        with server.db() as con:
-            server.kv_zet(con, 'strategy', control.STRATEGY_ZERO)
+        with storage.db() as con:
+            storage.kv_zet(con, 'strategy', control.STRATEGY_ZERO)
         _, answer = self.post(step_request(fixture), fa.parse_iso(fixture['invoer']['nu']))
         self.assertEqual({o['actie'] for o in answer['opdrachten']}, {'AUTO'})
         self.assertEqual(answer['strategie'], 'nul_op_de_meter')
@@ -219,7 +226,7 @@ class Step(ServerCase):
     def test_no_prices_gives_an_error_code(self):
         fixture = fa.load('winter_avondpiek_middag')
         self.prepare(fixture)
-        with server.db() as con:
+        with storage.db() as con:
             con.execute("DELETE FROM kv WHERE k = 'source_prices'")
         status, answer = self.post(step_request(fixture), fa.parse_iso(fixture['invoer']['nu']))
         self.assertEqual(status, 503)
@@ -261,7 +268,7 @@ class ManualControl(ServerCase):
         self.fixture = fa.load(self.NAME)
         self.prepare(self.fixture)
         self.now = fa.parse_iso(self.fixture['invoer']['nu'])
-        with server.db() as con:
+        with storage.db() as con:
             con.execute(
                 "DELETE FROM kv WHERE k IN ('override', 'control_pending', 'last_measurement', 'homey_override')"
             )
@@ -276,7 +283,7 @@ class ManualControl(ServerCase):
                 offline(),
                 mock.patch.object(control, '_now_ms', return_value=self.now),
                 mock.patch.object(sources.log, 'warning'),
-                mock.patch.object(server, 'WACHTWOORD', password),
+                mock.patch.object(conf, 'WACHTWOORD', password),
             ):
                 con.request('POST', path, json.dumps(body).encode(), headers or {'Authorization': 'Bearer test'})
                 answer = con.getresponse()
@@ -354,12 +361,12 @@ class ManualControl(ServerCase):
 
     def test_status_does_not_keep_an_old_measurement_alive(self):
         self.step()
-        with server.db() as con:
+        with storage.db() as con:
             rows = con.execute('SELECT COUNT(*) FROM kwartier').fetchone()[0]
         self.now += 12 * 60_000
         self.dashboard({'override': {'actie': 'LADEN', 'tot': self.until(60)}})
         self.assertIsNotNone(self.status()['opdrachten'])
-        with server.db() as con:
+        with storage.db() as con:
             self.assertEqual(con.execute('SELECT COUNT(*) FROM kwartier').fetchone()[0], rows)  # no new reading
         self.now += 12 * 60_000  # 24 minutes after the measurement
         self.dashboard({'override': None})
@@ -371,11 +378,11 @@ class ManualControl(ServerCase):
         self.assertEqual(self.status(override={'actie': 'BOEM', 'tot': self.until(5)}), {'opdrachten': None})
 
     def test_dashboard_tells_whether_the_container_is_in_control(self):
-        with server.db() as con:
+        with storage.db() as con:
             con.execute("DELETE FROM kv WHERE k = 'laatste_stap'")
-            self.assertFalse(server.sturing_staat(con)['stuurt'])
-            server.kv_zet(con, 'laatste_stap', server.datetime.now(server.timezone.utc).isoformat())
-            self.assertTrue(server.sturing_staat(con)['stuurt'])
+            self.assertFalse(ingest.sturing_staat(con)['stuurt'])
+            storage.kv_zet(con, 'laatste_stap', datetime.now(UTC).isoformat())
+            self.assertTrue(ingest.sturing_staat(con)['stuurt'])
 
     def test_strategy_from_the_dashboard(self):
         self.fixture = fa.load('winter_avondpiek_middag')
@@ -419,8 +426,8 @@ class ManualControl(ServerCase):
             {},
         ):
             self.assertEqual(self.dashboard(bad)[0], 400, bad)
-        with server.db() as con:
-            self.assertIsNone(control.read_state(con, server.kv_lees, self.now)['override'])
+        with storage.db() as con:
+            self.assertIsNone(control.read_state(con, storage.kv_lees, self.now)['override'])
 
     def test_override_is_limited_to_a_day(self):
         _, state = self.dashboard({'override': {'actie': 'AUTO', 'tot': self.until(60 * 24 * 30)}})

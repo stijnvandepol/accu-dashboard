@@ -13,7 +13,9 @@ import fixture_adapter as fa
 os.environ['DASHBOARD_DB'] = os.path.join(tempfile.mkdtemp(), 'test.db')
 os.environ['DASHBOARD_TOKEN'] = 'test'
 os.environ['DASHBOARD_SCHADUW'] = '0'  # tests call shadow.run themselves
-import server  # noqa: E402
+import conf  # noqa: E402
+import ingest  # noqa: E402
+import storage  # noqa: E402
 from planner import shadow, sources  # noqa: E402
 
 
@@ -26,16 +28,16 @@ def offline() -> ExitStack:
 
 def run_shadow(packet):
     with offline():
-        shadow.run(packet, server.db, server.kv_lees, server.kv_zet, server.LAT, server.LON)
+        shadow.run(packet, storage.db, storage.kv_lees, storage.kv_zet, conf.LAT, conf.LON)
 
 
 class Shadow(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        server.init_db()
+        storage.init_db()
 
     def setUp(self):
-        with server.db() as con:
+        with storage.db() as con:
             con.execute('DELETE FROM kwartier')
             con.execute('DELETE FROM shadow')
             con.execute("DELETE FROM kv WHERE k LIKE 'source_%'")
@@ -43,8 +45,8 @@ class Shadow(unittest.TestCase):
     def seed_sources(self, fixture):
         api, now = fixture['invoer']['api'], fa.parse_iso(fixture['invoer']['nu'])
         forecast = fa.price_forecast(api)
-        with server.db() as con:
-            server.kv_zet(
+        with storage.db() as con:
+            storage.kv_zet(
                 con,
                 'source_prices',
                 {
@@ -53,11 +55,13 @@ class Shadow(unittest.TestCase):
                     if k.startswith('frank:')
                 },
             )
-            server.kv_zet(con, 'source_forecast', {'t': now if forecast else 0, 'p': forecast or []})
-            server.kv_zet(con, 'source_irradiance', {'t': now, 'd': {str(k): v for k, v in fa.irradiance(api).items()}})
+            storage.kv_zet(con, 'source_forecast', {'t': now if forecast else 0, 'p': forecast or []})
+            storage.kv_zet(
+                con, 'source_irradiance', {'t': now, 'd': {str(k): v for k, v in fa.irradiance(api).items()}}
+            )
 
     def shadow_row(self):
-        with server.db() as con:
+        with storage.db() as con:
             return con.execute('SELECT * FROM shadow').fetchone()
 
     def test_same_decision_as_homey(self):
@@ -67,7 +71,7 @@ class Shadow(unittest.TestCase):
                 fixture, packet = fa.load(name), fa.load_ingest(name)
                 if not packet.get('historie'):  # history is only sent in the first quarter of an hour
                     packet['historie'] = {'accu_log': fixture['invoer']['globals']['accu_log'], 'lp_log': []}
-                server.verwerk(packet)
+                ingest.verwerk(packet)
                 self.seed_sources(fixture)
                 run_shadow(packet)
                 row = self.shadow_row()
@@ -87,7 +91,7 @@ class Shadow(unittest.TestCase):
         self.assertIsNone(row['planner_action'])
 
     def test_summary(self):
-        with server.db() as con:
+        with storage.db() as con:
             summary = shadow.summary(con)
         self.assertEqual(summary['totals']['24h']['quarters'], 0)
         self.assertEqual(summary['differences'], [])

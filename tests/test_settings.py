@@ -14,12 +14,16 @@ import fixture_adapter as fa
 os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
 os.environ.setdefault('DASHBOARD_TOKEN', 'test')
 os.environ.setdefault('DASHBOARD_SCHADUW', '0')
+import api  # noqa: E402
+import conf  # noqa: E402
+import ingest  # noqa: E402
 import server  # noqa: E402
+import storage  # noqa: E402
 from planner import control, settings, sources  # noqa: E402
 from planner.config import PlannerConfig  # noqa: E402
 from test_control import ServerCase, offline, step_request  # noqa: E402
 
-PROFILES = Path(server.PROFIELEN)
+PROFILES = Path(conf.PROFIELEN)
 
 
 class Checks(unittest.TestCase):
@@ -69,14 +73,14 @@ class Api(ServerCase):
     LOGIN = {'Authorization': 'Basic ' + base64.b64encode(b'ik:geheim').decode(), 'X-Laadplanner': '1'}
 
     def setUp(self):
-        with server.db() as con:
+        with storage.db() as con:
             keys = ('planner_config', 'config', 'config_log', 'setup_klaar', 'strategy', 'override')
             con.execute(f'DELETE FROM kv WHERE k IN ({",".join("?" * len(keys))})', keys)
 
     def call(self, method: str, path: str, body: dict | None = None, headers: dict | None = None) -> tuple[int, dict]:
         con = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=10)
         try:
-            with mock.patch.object(server, 'WACHTWOORD', 'geheim'), mock.patch.object(server.log, 'info'):
+            with mock.patch.object(conf, 'WACHTWOORD', 'geheim'), mock.patch.object(server.log, 'info'):
                 data = json.dumps(body).encode() if body is not None else None
                 con.request(method, path, data, self.LOGIN if headers is None else headers)
                 answer = con.getresponse()
@@ -117,8 +121,8 @@ class Api(ServerCase):
     def test_hand_set_values_survive_the_old_script(self):
         """The old Homey script delivers only its own settings every quarter; the rest must stay."""
         self.post({'instellingen': {'TERUGLEVERKOSTEN': 0.12, 'SLIJTAGE': 0.03}})
-        server.verwerk({'config': {}})
-        server.verwerk({'config': {'SLIJTAGE': 0.025}})
+        ingest.verwerk({'config': {}})
+        ingest.verwerk({'config': {'SLIJTAGE': 0.025}})
         values = {t['naam']: t['waarde'] for t in self.call('GET', '/api/instellingen')[1]['instellingen']}
         self.assertEqual((values['TERUGLEVERKOSTEN'], values['SLIJTAGE']), (0.12, 0.025))  # Homey wins on its own
 
@@ -135,7 +139,7 @@ class Api(ServerCase):
             mock.patch.object(sources.log, 'warning'),
             self.assertRaises(control.NoPlan) as caught,
         ):
-            server.api_stap(step_request(fixture))
+            ingest.api_stap(step_request(fixture))
         self.assertIn('anders', str(caught.exception))
 
     def test_needs_the_password_and_the_page(self):
@@ -147,8 +151,8 @@ class Api(ServerCase):
         self.assertEqual(
             self.call('POST', '/api/instellingen', body, {'Authorization': 'Bearer test', 'X-Laadplanner': '1'})[0], 401
         )
-        with mock.patch.object(server, 'WACHTWOORD', ''):
-            self.assertEqual(server.api_instellingen()['kan_wijzigen'], False)
+        with mock.patch.object(conf, 'WACHTWOORD', ''):
+            self.assertEqual(api.api_instellingen()['kan_wijzigen'], False)
 
     def test_export_and_import_round_trip(self):
         self.post({'profiel': {'roof_tilt': 15, 'allow_selling': True}, 'instellingen': {'VOORZICHTIG': 0.2}})
@@ -192,7 +196,7 @@ class Api(ServerCase):
                     mock.patch.object(control, '_now_ms', return_value=now),
                     mock.patch.object(sources.log, 'warning'),
                 ):
-                    answer = server.api_stap(step_request(fixture))
+                    answer = ingest.api_stap(step_request(fixture))
                 actions[name] = {row[1] for row in answer['plan']}
                 self.assertEqual(
                     {c['naam'] for c in answer['opdrachten']}, {b['name'] for b in example['profiel']['batteries']}
