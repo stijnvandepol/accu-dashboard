@@ -214,5 +214,20 @@ class Api(ServerCase):
         )
 
 
+class SolarStart(unittest.TestCase):
+    def test_kwp_replaces_the_fixed_start_only_when_known(self):
+        from planner.config import PlannerConfig, solar_start_factor
+
+        self.assertEqual(solar_start_factor(PlannerConfig()), PlannerConfig().pv_factor_start)
+        self.assertAlmostEqual(solar_start_factor(PlannerConfig(pv_kwp=5)), 4.0)
+
+    def test_kwp_is_a_checked_profile_field(self):
+        from planner.config import PlannerConfig
+
+        self.assertEqual(settings.checked_profile(PlannerConfig(), {'pv_kwp': 6.5}).pv_kwp, 6.5)
+        with self.assertRaises(settings.Invalid):
+            settings.checked_profile(PlannerConfig(), {'pv_kwp': 400})
+
+
 if __name__ == '__main__':
     unittest.main()

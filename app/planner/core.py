@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import tzinfo
 
-from .config import BatteryConfig, PlannerConfig
+from .config import BatteryConfig, PlannerConfig, solar_start_factor
 from .timeutil import (
     HOUR_MS,
     QUARTER_MS,
@@ -196,7 +196,7 @@ def make_plan(inp: PlanInput) -> PlanResult:
     solar_log = _append_solar_log(inp.solar_log, quarter_start, inp.grid_w, inp.solar_w or 0, soc)
 
     irradiance = _Irradiance(inp.irradiance, cfg.solar_per_quarter)
-    pv_factor, calibration_points = calibrate_solar(solar_log, irradiance, cfg.pv_factor_start)
+    pv_factor, calibration_points = calibrate_solar(solar_log, irradiance, solar_start_factor(cfg))
     solar_now = 0 if (irradiance.available and irradiance.at(inp.now_ms) < DARK_W_M2) else (inp.solar_w or 0)
 
     efficiency, efficiency_source = learn_efficiency(inp.history, cfg)
