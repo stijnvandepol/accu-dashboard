@@ -35,6 +35,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
   produces, such as the names of settings or the reason of the weekly review, are not translated yet.
 
 ### Changed
+- The container image is built and pushed only for a release tag (`v1.0.0`); a push to `main` or a pull request
+  only builds it as a check. `:latest` now means the newest release. Whoever pulls `:latest` after every merge now
+  gets updates when a tag is made.
 - The tab *Model* is gone: its efficiency and solar cards and the shadow mode moved to *Status*, the learned
   consumption pattern and the settings tuned by the weekly review to *Week*. `#model` in a bookmark still opens *Status*.
 - One to eight batteries (was one or two). The readings of each battery are kept in their own table
