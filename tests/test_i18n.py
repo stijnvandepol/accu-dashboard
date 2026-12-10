@@ -27,9 +27,11 @@ class Catalogues(unittest.TestCase):
             self.assertTrue(all(catalogue(code).values()), code)
 
     def test_every_key_used_by_the_pages_exists(self):
-        js = (STATIC / 'app.js').read_text(encoding='utf-8') + (STATIC / 'grafiek.js').read_text(
-            encoding='utf-8'
-        ) + (STATIC / 'start.js').read_text(encoding='utf-8')
+        js = (
+            (STATIC / 'app.js').read_text(encoding='utf-8')
+            + (STATIC / 'grafiek.js').read_text(encoding='utf-8')
+            + (STATIC / 'start.js').read_text(encoding='utf-8')
+        )
         used = set(re.findall(r"\bt\('([\w.\-]+)'", js.replace('I18N.t(', 't(')))
         used |= set(
             re.findall(r'data-i18n(?:-aria|-title)?="([\w.]+)"', (STATIC / 'index.html').read_text(encoding='utf-8'))
