@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-10
+
 ### Changed
 - A fresh installation (no profile saved, script never seen) opens on the tab *Start*. In step 2 you pick an example
   profile and the number of batteries right there; the rest stays in *Instellingen*.
