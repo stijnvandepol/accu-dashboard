@@ -20,6 +20,7 @@ from api import (
     api_model,
     api_nu,
     api_schaduw,
+    api_status_lijst,
     api_week,
     api_weekcontrole,
 )
@@ -107,6 +108,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_dag((q.get('dag') or q.get('d') or [None])[0]))
             if u.path == '/api/week':
                 return self.stuur(200, api_week())
+            if u.path == '/api/status':
+                return self.stuur(200, api_status_lijst())
             if u.path == '/api/model':
                 return self.stuur(200, api_model())
             if u.path == '/api/instellingen':

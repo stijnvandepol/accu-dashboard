@@ -6,11 +6,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Tab *Status*: a checklist of what runs (container, password, token, script last seen, who is in control, profile,
+  meter, each battery, each data source), each problem with a plain sentence on what to do. `GET /api/status`.
 - The dashboard speaks Dutch and English. The language follows the browser and can be switched in the header; the
   texts live in `app/static/i18n/nl.json` and `en.json` (a test keeps them in step). Texts that the server itself
   produces, such as the names of settings or the reason of the weekly review, are not translated yet.
 
 ### Changed
+- The tab *Model* is gone: its efficiency and solar cards and the shadow mode moved to *Status*, the learned
+  consumption pattern and the settings tuned by the weekly review to *Week*. `#model` in a bookmark still opens *Status*.
 - One to eight batteries (was one or two). The readings of each battery are kept in their own table
   (`battery_reading`, schema version 2) instead of two fixed column groups; on the first start the old columns are
   copied into it, after a back-up (`accu.db.bak-v1`). The old columns stay in the file, unused. The planner reads its

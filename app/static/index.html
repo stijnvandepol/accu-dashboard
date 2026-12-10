@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-i18n="app.titel" data-i18n="kop.titel">Thuisaccu's</title>
+<title data-i18n="app.titel">Thuisaccu's</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='4' width='11' height='8' rx='1.5' fill='%23257de0'/%3E%3Crect x='13' y='6.5' width='1.5' height='3' rx='.5' fill='%23257de0'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -19,8 +19,8 @@
       <button role="tab" data-tab="nu" aria-selected="true" data-i18n="tab.nu">Nu</button>
       <button role="tab" data-tab="dag" aria-selected="false" data-i18n="tab.dag">Dag</button>
       <button role="tab" data-tab="week" aria-selected="false" data-i18n="tab.week">Week</button>
-      <button role="tab" data-tab="model" aria-selected="false" data-i18n="tab.model">Model</button>
-      <button role="tab" data-tab="instellingen" aria-selected="false" data-i18n="tab.instellingen" data-i18n="config.kop">Instellingen</button>
+      <button role="tab" data-tab="status" aria-selected="false" data-i18n="tab.status">Status</button>
+      <button role="tab" data-tab="instellingen" aria-selected="false" data-i18n="tab.instellingen">Instellingen</button>
     </nav>
   </header>
 
@@ -128,25 +128,29 @@
         <h3 data-i18n="terug.bespaard">Bespaard per dag</h3>
         <div class="grafiek" id="g-terug-besparing"></div>
       </div>
-    </section>
-
-    <!-- MODEL -->
-    <section id="tab-model" class="tab" role="tabpanel" hidden>
-      <div class="tegels tegels-breed" id="tegels-model"></div>
       <div class="kaart">
         <div class="kaart-kop"><h2 data-i18n="profiel.kop">Verbruikspatroon</h2><span class="kaart-sub" data-i18n="profiel.sub">geleerd uit de metingen, gemiddeld per uur</span></div>
         <div class="grafiek" id="g-profiel"></div>
       </div>
       <div class="kaart">
+        <div class="kaart-kop"><h2 data-i18n="tab.instellingen">Instellingen</h2><span class="kaart-sub" data-i18n="config.sub">bijgesteld door de wekelijkse controle, binnen vaste grenzen</span></div>
+        <p class="tekst" id="model-waarom"></p>
+        <div class="tabel-wrap" id="t-config"></div>
+      </div>
+    </section>
+
+    <!-- STATUS -->
+    <section id="tab-status" class="tab" role="tabpanel" hidden>
+      <div class="kaart">
+        <div class="kaart-kop"><h2 data-i18n="status.kop">Controlelijst</h2><span class="kaart-sub" id="status-sub"></span></div>
+        <ul class="controles" id="controles"></ul>
+      </div>
+      <div class="tegels tegels-breed" id="tegels-model"></div>
+      <div class="kaart">
         <div class="kaart-kop"><h2 data-i18n="schaduw.kop">Schaduwmodus</h2><span class="kaart-sub" data-i18n="schaduw.sub">de container plant zelf mee; hier staat hoe vaak hij hetzelfde besluit als de Homey-planner</span></div>
         <div class="tegels tegels-breed" id="tegels-schaduw"></div>
         <p class="tekst" id="schaduw-uitleg"></p>
         <div class="tabel-wrap" id="t-schaduw"></div>
-      </div>
-      <div class="kaart">
-        <div class="kaart-kop"><h2 data-i18n="tab.instellingen" data-i18n="config.kop">Instellingen</h2><span class="kaart-sub" data-i18n="config.sub">bijgesteld door de wekelijkse controle, binnen vaste grenzen</span></div>
-        <p class="tekst" id="model-waarom"></p>
-        <div class="tabel-wrap" id="t-config"></div>
       </div>
     </section>
 

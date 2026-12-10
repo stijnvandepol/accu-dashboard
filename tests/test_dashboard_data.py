@@ -214,3 +214,44 @@ class DashboardData(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StatusChecklist(unittest.TestCase):
+    def facts(self, **over):
+        base = {
+            'versie': '1', 'wachtwoord': True, 'token': True, 'ontvangst_min': 3, 'oud_min': 40, 'stuurt': True,
+            'bevestigd': True, 'status': {'net_w': 100, 'accus': [{'naam': 'accu-1', 'soc': 50}]},
+            'accus': ['accu-1'], 'bronnen': {'frank': {'failures': 0, 'ok_at': 'x'}}, 'fout': None,
+        }  # fmt: skip
+        return base | over
+
+    def states(self, **over):
+        return {(c['id'], c.get('naam')): c['staat'] for c in api.controles(self.facts(**over))}
+
+    def test_everything_fine(self):
+        self.assertEqual(set(self.states().values()), {'ok'})
+
+    def test_script_silent_or_never_seen_is_an_error(self):
+        self.assertEqual(self.states(ontvangst_min=90)[('script', None)], 'fout')
+        silent = self.states(ontvangst_min=None, status=None, stuurt=False)
+        self.assertEqual(
+            (silent[('script', None)], silent[('meter', None)], silent[('sturing', None)]), ('fout', 'wacht', 'wacht')
+        )
+        self.assertEqual(silent[('accu', 'accu-1')], 'wacht')
+
+    def test_battery_missing_from_the_status_warns_by_name(self):
+        states = self.states(accus=['accu-1', 'accu-2'])
+        self.assertEqual((states[('accu', 'accu-1')], states[('accu', 'accu-2')]), ('ok', 'waarschuwing'))
+
+    def test_source_failure_and_missing_token(self):
+        states = self.states(token=False, bronnen={'frank': {'failures': 2, 'error': 'timeout'}})
+        self.assertEqual((states[('token', None)], states[('bron', 'frank')]), ('fout', 'fout'))
+
+    def test_warnings_for_open_points(self):
+        states = self.states(wachtwoord=False, bevestigd=False, stuurt=False, fout='boom')
+        for key in (('wachtwoord', None), ('profiel', None), ('sturing', None), ('fout', None)):
+            self.assertEqual(states[key], 'waarschuwing', key)
+
+    def test_endpoint_answers_with_a_list(self):
+        antwoord = api.api_status_lijst()
+        self.assertEqual(antwoord['controles'][0]['id'], 'container')

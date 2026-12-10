@@ -310,8 +310,7 @@
   const STANDAARD = { MIN_MARGE: 0, SLIJTAGE: 0.02, LAAG_W: 250, ETA_LAAG_KORTING: 0.05, EEN_ACCU_ONDER_W: 600, VERBRUIK_FACTOR: 1, PV_SCHAAL: 1,
     KOUD_STOP: 1, VOORSPELLING_VERTROUWEN: 1, TERUGLEVERKOSTEN: 0, VOORZICHTIG: 0, LADEN_AFBOUWEN_VANAF: 100 };
   const uitleg = k => (k in STANDAARD ? t('uitleg.' + k) : '');
-  async function laadModel() {
-    const d = await haal('/api/model');
+  function toonModel(d) {
     const m = d.model || {};
     const dr = m.drempel || {};
     tegels($('tegels-model'), [
@@ -320,6 +319,8 @@
       { label: t('model.zonfactor'), waarde: m.pvFactor ? nl(m.pvFactor, 2) : '-', delta: t('model.zonfactor_sub') + (m.nKal ? t('model.meetpunten', { n: m.nKal }) : '') },
       { label: t('model.kwartieren'), waarde: d.opslag ? nl(d.opslag.kwartieren, 0) : '-', delta: d.opslag && d.opslag.van ? t('model.sinds', { datum: G.fDag.format(new Date(tijdVan(d.opslag.van))) }) : '' },
     ]);
+  }
+  function toonLeren(d) {
     const p = d.profiel;
     if (p && p.werkdag) {
       const basis = Date.parse(vandaagLokaal() + 'T00:00:00Z');
@@ -341,7 +342,28 @@
     $('t-config').querySelectorAll('tbody td:last-child').forEach(td => { td.className = 'uitleg'; });
   }
 
+  // ---------- status: controlelijst ----------
+  const ICOON = { ok: '✓', waarschuwing: '!', fout: '✕', wacht: '…' };
+  const KLEUR = { ok: 'var(--goed)', waarschuwing: 'var(--waarschuwing)', fout: 'var(--kritiek)', wacht: 'var(--neutraal)' };
+  async function laadControles() {
+    const lijst = (await haal('/api/status')).controles;
+    const open = lijst.filter(c => c.staat === 'waarschuwing' || c.staat === 'fout').length;
+    $('status-sub').textContent = open ? t('status.sub', { aantal: open }) : t('status.alles_goed');
+    $('controles').replaceChildren(...lijst.map(c => {
+      const bron = c.id === 'bron' && c.naam ? NAMEN(c.naam) : c.naam;
+      const sleutel = c.id === 'script' && c.minuten == null ? 'status.c.script.nooit' : 'status.c.' + c.id + '.' + c.staat;
+      const tekst = t(sleutel, { ...c, naam: bron, fout: c.fout || '', soc: c.soc != null ? nl(c.soc, 0) : '' });
+      const rij = el('li', { className: 'controle ' + c.staat },
+        el('span', { className: 'icoon', textContent: ICOON[c.staat], title: t('status.staat.' + c.staat) }),
+        el('span', {}, tekst));
+      rij.firstChild.style.background = KLEUR[c.staat];
+      if (c.staat === 'waarschuwing' || c.staat === 'fout') rij.lastChild.append(el('small', { className: 'kaart-sub', textContent: t('status.fix.' + c.id) }));
+      return rij;
+    }));
+  }
+
   // ---------- schaduwmodus ----------
+  const NAMEN = k => (['frank', 'energyzero', 'epexpredictor', 'open-meteo'].includes(k) ? t('bron.' + k) : k);
   async function laadSchaduw() {
     const d = await haal('/api/schaduw');
     const tot = d.totals || {};
@@ -356,7 +378,6 @@
     ]);
     const lijst = d.differences || [];
     // bronnen die nu niet bereikbaar zijn (prijzen, voorspelling, zon): de container plant dan met oude gegevens
-    const NAMEN = k => (['frank', 'energyzero', 'epexpredictor', 'open-meteo'].includes(k) ? t('bron.' + k) : k);
     const storingen = Object.entries(d.sources || {}).filter(([, b]) => b.failures).map(([naam, b]) =>
       t('schaduw.onbereikbaar', { bron: NAMEN(naam) }) + (b.ok_at ? t('schaduw.laatst', { tijd: G.fDag.format(new Date(b.ok_at)) + ' ' + fTijd.format(new Date(b.ok_at)) }) : ''));
     $('schaduw-uitleg').textContent = (storingen.length ? t('schaduw.let_op', { lijst: storingen.join('; ') }) : '') +
@@ -499,7 +520,8 @@
     zetSturing({ override: { actie: b.dataset.override, tot: new Date(Date.now() + Number($('sturing-duur').value) * 60000).toISOString() } })));
 
   // ---------- tabs en verversen ----------
-  const LADERS = { nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: laadWeek, instellingen: laadInstellingen, model: async () => { await laadModel(); await laadSchaduw().catch(() => {}); } };
+  const LADERS = { nu: async () => { await laadNu(); await laadSturing().catch(() => {}); }, dag: laadDag, week: async () => { await laadWeek(); toonLeren(await haal('/api/model')); }, instellingen: laadInstellingen,
+    status: async () => { await laadControles(); toonModel(await haal('/api/model')); await laadSchaduw().catch(() => {}); } };
   let actief = 'nu';
   async function toon(tab) {
     actief = tab;
@@ -523,9 +545,9 @@
   const uitAdres = () => {
     const [h, arg] = location.hash.slice(1).split('=');
     if (h === 'dag' && /^\d{4}-\d{2}-\d{2}$/.test(arg || '')) dagGekozen = arg;
-    return LADERS[h] ? h : 'nu';
+    return LADERS[h === 'model' ? 'status' : h] ? (h === 'model' ? 'status' : h) : 'nu';
   };
   window.addEventListener('hashchange', () => { const h = uitAdres(); if (h !== actief || h === 'dag') toon(h); });
   toon(uitAdres());
-  setInterval(() => { if (!document.hidden && actief !== 'model' && actief !== 'instellingen') toon(actief); }, 60000);
+  setInterval(() => { if (!document.hidden && actief !== 'instellingen') toon(actief); }, 60000);
 })();
