@@ -76,6 +76,11 @@ class Api(ServerCase):
     LOGIN = {'Authorization': 'Basic ' + base64.b64encode(b'ik:geheim').decode(), 'X-Laadplanner': '1'}
 
     def setUp(self):
+        self.reset()
+        self.addCleanup(self.reset)  # a changed profile must not leak into the tests of other modules
+
+    @staticmethod
+    def reset():
         with storage.db() as con:
             keys = ('planner_config', 'config', 'config_log', 'setup_klaar', 'strategy', 'override')
             con.execute(f'DELETE FROM kv WHERE k IN ({",".join("?" * len(keys))})', keys)
@@ -180,6 +185,19 @@ class Api(ServerCase):
         ):  # fmt: skip
             self.assertEqual(self.post({'importeer': bad})[0], 400, bad)
         self.assertEqual(self.call('GET', '/api/instellingen/export')[1], exported)  # refused imports changed nothing
+
+    def test_supplier_preset_sets_source_and_markup(self):
+        data = json.loads(Path(conf.LEVERANCIERS).read_text(encoding='utf-8'))
+        self.assertTrue(data['leveranciers'] and data['gecontroleerd'])
+        for x in data['leveranciers']:  # every preset has a source and is within what the profile accepts
+            self.assertTrue(x['bron'].startswith('https://'), x['id'])
+            settings.checked_profile(PlannerConfig(), {'price_markup': x['markup']})
+        first = data['leveranciers'][0]
+        status, d = self.post({'leverancier': first['id']})
+        self.assertEqual(status, 200)
+        self.assertEqual((d['profiel']['price_source'], d['profiel']['price_markup']), ('energyzero', first['markup']))
+        self.assertEqual(d['leveranciers']['leveranciers'][0]['id'], first['id'])
+        self.assertEqual(self.post({'leverancier': 'bestaat-niet'})[0], 400)
 
     def test_example_profiles_load_and_plan(self):
         """Both examples must be importable as shipped, and the planner must work with each."""

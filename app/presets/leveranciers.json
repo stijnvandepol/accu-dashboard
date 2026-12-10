@@ -1,0 +1,11 @@
+{
+  "gecontroleerd": "2026-12-10",
+  "opmerking": "Inkoopvergoeding per kWh incl. btw, zoals de leverancier die op de eigen pagina noemt, overgenomen via salderingswijzer.nl (5 sep 2026). Tarieven wijzigen: controleer bij je leverancier. Frank Energie is een eigen prijsbron (alles inbegrepen); voor Tibber is geen betrouwbaar bedrag gevonden, vul het zelf in.",
+  "leveranciers": [
+    {"id": "anwb-energie", "naam": "ANWB Energie", "markup": 0.0149, "bron": "https://www.anwb.nl/energie/hoe-werkt-anwb-energie"},
+    {"id": "zonneplan", "naam": "Zonneplan", "markup": 0.0165, "bron": "https://www.zonneplan.nl/energie/vergelijken/budget-thuis"},
+    {"id": "easyenergy", "naam": "easyEnergy", "markup": 0.018, "bron": "https://www.easyenergy.com/klantenservice/onze-tarieven"},
+    {"id": "nextenergy", "naam": "NextEnergy", "markup": 0.0174, "bron": "https://www.nextenergy.nl/dynamische-energie"},
+    {"id": "energiedirect", "naam": "Energiedirect", "markup": 0.0169, "bron": "https://www.energiedirect.nl/energie/energiecontract/dynamisch"}
+  ]
+}

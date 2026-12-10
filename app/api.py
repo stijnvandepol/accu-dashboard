@@ -187,6 +187,14 @@ def voorbeeldprofielen():
                 uit[bestand[:-5]] = json.load(f)
     return uit
 
+def leveranciers():
+    """Presets per supplier: markup per kWh incl. VAT with the source it comes from. Empty if the file is missing."""
+    try:
+        with open(conf.LEVERANCIERS, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {'leveranciers': []}
+
 def api_instellingen():
     with db() as con:
         profiel = settings.read_profile(con, kv_lees)
@@ -205,6 +213,7 @@ def api_instellingen():
         'instellingen': [{'naam': t.key, 'waarde': waarden[t.key], 'standaard': t.default, 'min': t.low, 'max': t.high}
                          for t in settings.TUNABLES],
         'strategie': strategie,
+        'leveranciers': leveranciers(),
         'voorbeelden': [{'id': k, 'naam': v.get('naam', k), 'beschrijving': v.get('beschrijving', '')}
                         for k, v in voorbeeldprofielen().items()],
         'logboek': (logboek or [])[-30:],
@@ -223,7 +232,13 @@ def api_instellingen_zet(p):
     Alles of niets: bij een fout wordt er niets opgeslagen."""
     nu_ms = int(time.time() * 1000)
     with _lock, db() as con:
-        if 'voorbeeld' in p or 'importeer' in p:
+        if 'leverancier' in p:
+            keuze = next((x for x in leveranciers()['leveranciers'] if x['id'] == p['leverancier']), None)
+            if keuze is None:
+                raise settings.Invalid('onbekende leverancier')
+            settings.write_profile(con, kv_lees, kv_zet, {'price_source': sources.SOURCE_ENERGYZERO,
+                                   'price_markup': keuze['markup']}, 'handmatig', f'leverancier {keuze["naam"]}', nu_ms)
+        elif 'voorbeeld' in p or 'importeer' in p:
             if 'voorbeeld' in p:
                 data = voorbeeldprofielen().get(str(p['voorbeeld']))
                 if data is None:

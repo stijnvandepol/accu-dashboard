@@ -6,11 +6,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Supplier presets for a dynamic contract (`app/presets/leveranciers.json`): ANWB Energie, Zonneplan, easyEnergy,
+  NextEnergy and Energiedirect. Choosing one in *Instellingen* sets the price source to day-ahead via EnergyZero and
+  takes over the supplier's purchase fee per kWh. Each entry has its source and the file its check date; the figures
+  were taken from a comparison site that cites the suppliers' own pages, and another site gave different numbers for
+  some of them, so check with your supplier. Frank Energie remains its own price source; there is no preset for Tibber
+  because no reliable figure was found.
 - README: a FAQ with honest answers on savings, risks, fallback, privacy and contracts.
 - `docs/protocol-v1.md`: the link protocol on one page. README: install and Homey chapters follow the Start tab.
 - Day/night tariff next to the fixed tariff: `fixed_price_night` (0 = one price all day), `night_start_hour` and
   `night_end_hour` in the profile; the weekend counts as night. The plan and the dashboard use the right price per
-  quarter. Prices per supplier (presets) are not in yet: they need verified numbers.
+  quarter.
 - Profile field `pv_kwp` (installed solar power, 0 = unknown). When set it replaces the fixed start value of the
   solar factor (kWp x 0.8); the planner keeps learning the real yield as before. One value for the whole installation,
   with the one roof direction of the profile: separate roof groups with their own direction are not supported yet.

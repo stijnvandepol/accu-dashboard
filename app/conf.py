@@ -67,3 +67,5 @@ FOUT_SAMEN_S = 120   # een fout van dezelfde run als de ontvangst hoort daar nog
 # Instellingen: huishoudprofiel, planner-instellingen, export/import en voorbeeldprofielen
 # ---------------------------------------------------------------------
 PROFIELEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'profiles')
+
+LEVERANCIERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'presets', 'leveranciers.json')

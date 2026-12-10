@@ -441,6 +441,10 @@
     $('inst-voorbeeld').replaceChildren(...d.voorbeelden.map(x => el('option', { value: x.id, textContent: x.naam })));
     const beschrijf = () => { const x = d.voorbeelden.find(y => y.id === $('inst-voorbeeld').value); $('inst-voorbeeld-tekst').textContent = x ? x.beschrijving + t('inst.laden_vervangt') : ''; };
     $('inst-voorbeeld').onchange = beschrijf; beschrijf();
+    const lev = (d.leveranciers && d.leveranciers.leveranciers) || [];
+    $('inst-leverancier').replaceChildren(...lev.map(x => el('option', { value: x.id, textContent: x.naam + ' (' + nl(x.markup * 100, 2) + ' ct)' })));
+    $('inst-leverancier-tekst').textContent = lev.length ? t('inst.lev_noot', { datum: d.leveranciers.gecontroleerd }) : '';
+    $('inst-leverancier-zet').hidden = !lev.length;
     const toon = x => x == null ? t('log.standaard') : typeof x === 'object' ? JSON.stringify(x) : String(x);
     const logboek = (d.logboek || []).slice().reverse();
     $('inst-logboek').replaceChildren(logboek.length ? G.tabel([t('log.wanneer'), t('log.door'), t('log.wijziging'), t('log.waarom')], logboek.map(r => [
@@ -479,6 +483,7 @@
     for (const t of instStand.instellingen) { const w = getal(e.target.elements['t:' + t.naam]); if (w !== t.waarde) instellingen[t.naam] = w; }
     zetInstellingen({ profiel, instellingen, bevestigd: true }, t('inst.opgeslagen'));
   });
+  $('inst-leverancier-zet').addEventListener('click', () => zetInstellingen({ leverancier: $('inst-leverancier').value }, t('inst.lev_gezet')));
   $('inst-voorbeeld-laad').addEventListener('click', () => {
     if (confirm(t('inst.bevestig_voorbeeld'))) zetInstellingen({ voorbeeld: $('inst-voorbeeld').value }, t('inst.voorbeeld_geladen'));
   });
