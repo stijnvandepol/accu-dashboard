@@ -7,9 +7,9 @@
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
   const TZ = 'Europe/Amsterdam';
-  const fUur = new Intl.DateTimeFormat('nl-NL', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
-  const fDagUur = new Intl.DateTimeFormat('nl-NL', { timeZone: TZ, weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  const fDag = new Intl.DateTimeFormat('nl-NL', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short' });
+  const fUur = new Intl.DateTimeFormat(I18N.locale, { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
+  const fDagUur = new Intl.DateTimeFormat(I18N.locale, { timeZone: TZ, weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  const fDag = new Intl.DateTimeFormat(I18N.locale, { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short' });
   const fDelen = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const lokaalUM = t => { const p = fDelen.formatToParts(new Date(t)); return [Number(p.find(x => x.type === 'hour').value), Number(p.find(x => x.type === 'minute').value)]; };
 
@@ -70,15 +70,15 @@
       s.style.background = it.kleur;
       html('span', null, i, it.naam);
     }
-    const knop = html('button', 'rechts', lg, 'Tabel');
+    const knop = html('button', 'rechts', lg, I18N.t('grafiek.tabel'));
     knop.type = 'button';
     knop.setAttribute('aria-expanded', 'false');
     let tabel = null;
     knop.addEventListener('click', () => {
-      if (tabel) { tabel.remove(); tabel = null; knop.textContent = 'Tabel'; knop.setAttribute('aria-expanded', 'false'); return; }
+      if (tabel) { tabel.remove(); tabel = null; knop.textContent = I18N.t('grafiek.tabel'); knop.setAttribute('aria-expanded', 'false'); return; }
       tabel = html('div', 'grafiek-tabel', houder);
       tabel.appendChild(maakTabel());
-      knop.textContent = 'Verberg tabel';
+      knop.textContent = I18N.t('grafiek.verberg');
       knop.setAttribute('aria-expanded', 'true');
     });
     return lg;
@@ -105,15 +105,15 @@
     houder.replaceChildren();
     const T = o.tijden || [];
     if (!T.length || !o.series.some(s => s.waarden.some(v => v != null))) {
-      html('div', 'leeg', houder, o.leeg || 'Nog geen gegevens');
+      html('div', 'leeg', houder, o.leeg || I18N.t('grafiek.leeg'));
       return;
     }
     const fmt = o.fmt || (v => String(v));
     const items = o.series.filter(s => !s.geenLegenda).map(s => ({ naam: s.naam, kleur: s.kleur, vlak: s.vlak && !s.lijn }));
     if (o.band) for (const k of Object.keys(o.band.kleuren)) items.push({ naam: o.band.labels[k] || k, kleur: o.band.kleuren[k], vlak: true });
     legenda(houder, o.series.length > 1 || o.band ? items : [], () => {
-      const kol = ['Tijd'].concat(o.series.map(s => s.naam));
-      if (o.band) kol.push('Actie');
+      const kol = [I18N.t('grafiek.tijd')].concat(o.series.map(s => s.naam));
+      if (o.band) kol.push(I18N.t('grafiek.actie'));
       const stap = Math.max(1, o.tabelStap || 1);
       const rijen = [];
       for (let i = 0; i < T.length; i += stap) {
@@ -130,7 +130,7 @@
       const B = Math.max(280, houder.clientWidth), H = o.hoogte || 210;
       const bandH = o.band ? 10 : 0;
       const m = { l: 46, r: 14, t: 10, b: 24 + (bandH ? bandH + 6 : 0) };
-      const svg = el('svg', { viewBox: `0 0 ${B} ${H}`, height: H, role: 'img', tabindex: '0', 'aria-label': o.titel || 'grafiek' }, svgHouder);
+      const svg = el('svg', { viewBox: `0 0 ${B} ${H}`, height: H, role: 'img', tabindex: '0', 'aria-label': o.titel || I18N.t('grafiek.grafiek') }, svgHouder);
       const t0 = T[0], t1 = T[T.length - 1] + (o.stapMs || 900000);
       const x = t => m.l + (t - t0) / (t1 - t0) * (B - m.l - m.r);
       let lo = o.yMin, hi = o.yMax;
@@ -219,7 +219,7 @@
       if (o.nu && o.nu > t0 && o.nu < t1) {
         el('line', { x1: x(o.nu), x2: x(o.nu), y1: m.t, y2: H - m.b, stroke: 'var(--inkt-2)', 'stroke-width': 1 }, svg);
         const tx = el('text', { x: x(o.nu) + 4, y: H - m.b - 4, class: 'as-tekst' }, svg);
-        tx.textContent = 'nu';
+        tx.textContent = I18N.t('grafiek.nu');
       }
 
       // kruisdraad
@@ -283,7 +283,7 @@
     houder.replaceChildren();
     const C = o.categorieen || [];
     if (!C.length || !o.series.some(s => s.waarden.some(v => v != null))) {
-      html('div', 'leeg', houder, o.leeg || 'Nog geen gegevens');
+      html('div', 'leeg', houder, o.leeg || I18N.t('grafiek.leeg'));
       return;
     }
     const fmt = o.fmt || (v => String(v));
@@ -295,7 +295,7 @@
       svgHouder.replaceChildren();
       const B = Math.max(280, houder.clientWidth), H = o.hoogte || 200;
       const m = { l: 46, r: 14, t: 10, b: 26 };
-      const svg = el('svg', { viewBox: `0 0 ${B} ${H}`, height: H, role: 'img', 'aria-label': o.titel || 'grafiek' }, svgHouder);
+      const svg = el('svg', { viewBox: `0 0 ${B} ${H}`, height: H, role: 'img', 'aria-label': o.titel || I18N.t('grafiek.grafiek') }, svgHouder);
       const alle = o.series.flatMap(s => s.waarden).filter(v => v != null);
       const yt = ticks(Math.min(0, ...alle), Math.max(0, ...alle) * 1.08 || 1, 4);
       const lo = yt[0], hi = yt[yt.length - 1];

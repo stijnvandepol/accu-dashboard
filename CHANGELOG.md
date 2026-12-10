@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- The dashboard speaks Dutch and English. The language follows the browser and can be switched in the header; the
+  texts live in `app/static/i18n/nl.json` and `en.json` (a test keeps them in step). Texts that the server itself
+  produces, such as the names of settings or the reason of the weekly review, are not translated yet.
+
 ### Changed
 - One to eight batteries (was one or two). The readings of each battery are kept in their own table
   (`battery_reading`, schema version 2) instead of two fixed column groups; on the first start the old columns are

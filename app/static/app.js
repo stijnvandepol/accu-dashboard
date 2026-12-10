@@ -4,7 +4,8 @@
   const G = window.Grafiek;
   const $ = id => document.getElementById(id);
   const KW = 900000;
-  const nl = (v, d) => Number(v).toLocaleString('nl-NL', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const { t, locale } = window.I18N;
+  const nl = (v, d) => Number(v).toLocaleString(locale, { minimumFractionDigits: d, maximumFractionDigits: d });
   const ct = v => v == null ? '-' : nl(v * 100, 1) + ' ct';
   const eur = v => v == null ? '-' : '€ ' + nl(v, 2);
   const kwh = (v, d = 1) => v == null ? '-' : nl(v, d) + ' kWh';
@@ -12,24 +13,24 @@
   const watt = v => v == null ? '-' : nl(Math.round(v), 0) + ' W';
   const pct = v => v == null ? '-' : nl(v, 0) + '%';
   const tijdVan = s => Date.parse(s + (s.length === 16 ? ':00Z' : ''));
-  const fTijd = new Intl.DateTimeFormat('nl-NL', { timeZone: 'Europe/Amsterdam', hour: '2-digit', minute: '2-digit' });
-  const fDatumLang = new Intl.DateTimeFormat('nl-NL', { timeZone: 'Europe/Amsterdam', weekday: 'long', day: 'numeric', month: 'long' });
+  const fTijd = new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Amsterdam', hour: '2-digit', minute: '2-digit' });
+  const fDatumLang = new Intl.DateTimeFormat(locale, { timeZone: 'Europe/Amsterdam', weekday: 'long', day: 'numeric', month: 'long' });
   const vandaagLokaal = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' });
 
   const ACTIES = {
     kleuren: { LADEN: 'var(--s1)', AUTO: 'var(--s2)', VASTHOUDEN: 'var(--neutraal)', VERKOPEN: 'var(--s3)' },
-    labels: { LADEN: 'laden van het net', AUTO: 'huis voeden / zon opslaan', VASTHOUDEN: 'vasthouden', VERKOPEN: 'verkopen' },
+    labels: {},
   };
   const bandVoor = waarden => {
     const aanwezig = new Set(waarden.filter(Boolean));
     const kleuren = {}, labels = {};
-    for (const k of Object.keys(ACTIES.kleuren)) if (aanwezig.has(k)) { kleuren[k] = ACTIES.kleuren[k]; labels[k] = ACTIES.labels[k]; }
+    for (const k of Object.keys(ACTIES.kleuren)) if (aanwezig.has(k)) { kleuren[k] = ACTIES.kleuren[k]; labels[k] = t('actielabel.' + k); }
     return { waarden, kleuren, labels };
   };
 
   async function haal(pad) {
     const r = await fetch(pad, { cache: 'no-store' });
-    if (!r.ok) throw new Error('server gaf ' + r.status);
+    if (!r.ok) throw new Error(t('fout.server', { status: r.status }));
     return r.json();
   }
 
@@ -59,25 +60,25 @@
     punt.style.background = oud ? 'var(--waarschuwing)' : 'var(--goed)';
     s.appendChild(punt);
     s.appendChild(document.createTextNode(laatst
-      ? 'bijgewerkt ' + fTijd.format(new Date(laatst)) + (nu.status && nu.status.live === false ? ' · proefstand' : ' · live')
-      : 'nog geen gegevens van Homey'));
+      ? t('status.bijgewerkt', { tijd: fTijd.format(new Date(laatst)) }) + (nu.status && nu.status.live === false ? t('status.proef') : t('status.live'))
+      : t('status.geen')));
 
     const m = $('melding');
     m.replaceChildren();
     const regels = [];
     if (oud) regels.push(['!', 'var(--waarschuwing)', laatst
-      ? 'Al ' + Math.round((Date.now() - laatst) / 60000) + ' minuten geen gegevens van Homey. Controleer of de Laadplanner draait en DASHBOARD_URL klopt.'
-      : 'Nog niets ontvangen. Vul DASHBOARD_URL in de Laadplanner in en wacht op het volgende kwartier.']);
+      ? t('melding.stil', { min: Math.round((Date.now() - laatst) / 60000) })
+      : t('melding.niets')]);
     if (nu.fout && typeof nu.fout === 'string') {
-      const t = Date.parse(nu.fout.slice(0, 24));
-      if (!isNaN(t) && Date.now() - t < 6 * 3600000) regels.push(['!', 'var(--kritiek)', 'Laadplanner ' + fTijd.format(new Date(t)) + ': ' + nu.fout.slice(25)]);
+      const tm = Date.parse(nu.fout.slice(0, 24));
+      if (!isNaN(tm) && Date.now() - tm < 6 * 3600000) regels.push(['!', 'var(--kritiek)', t('melding.fout', { tijd: fTijd.format(new Date(tm)), tekst: nu.fout.slice(25) })]);
     }
     m.hidden = !regels.length;
     for (const [icoon, kleur, tekst] of regels) {
       const rij = document.createElement('div'); rij.style.display = 'flex'; rij.style.gap = '10px';
       const i = document.createElement('span'); i.className = 'icoon'; i.style.background = kleur; i.textContent = icoon;
-      const t = document.createElement('span'); t.textContent = tekst;
-      rij.append(i, t); m.appendChild(rij);
+      const x = document.createElement('span'); x.textContent = tekst;
+      rij.append(i, x); m.appendChild(rij);
     }
   }
 
@@ -94,39 +95,39 @@
       const gem = socs.reduce((x, a) => x + a.soc, 0) / socs.length;
       $('hero-soc').textContent = pct(gem);
       const inhoud = socs.reduce((x, a) => x + a.soc / 100 * capVan(a), 0);
-      $('hero-sub').textContent = kwh(inhoud) + ' van ' + kwh(socs.reduce((x, a) => x + capVan(a), 0)) + ' · ' + socs.map(a => a.naam + ' ' + pct(a.soc)).join(' · ');
+      $('hero-sub').textContent = kwh(inhoud) + ' ' + t('nu.van') + ' ' + kwh(socs.reduce((x, a) => x + capVan(a), 0)) + ' · ' + socs.map(a => a.naam + ' ' + pct(a.soc)).join(' · ');
       const meter = document.createElement('div'); meter.className = 'meter';
       const vul = document.createElement('span'); vul.style.width = Math.max(1, gem) + '%'; vul.style.background = 'var(--s1)';
       meter.appendChild(vul); $('hero-sub').appendChild(meter);
-    } else { $('hero-soc').textContent = '-'; $('hero-sub').textContent = 'accuniveau onbekend'; }
+    } else { $('hero-soc').textContent = '-'; $('hero-sub').textContent = t('nu.onbekend'); }
 
     const sv = d.score_vandaag;
     const lijst = accus.map(a => ({
-      label: a.naam + ' doet nu',
-      waarde: a.opdracht ? ({ LADEN: 'laden', AUTO: 'auto', VASTHOUDEN: 'vasthouden', VERKOPEN: 'verkopen' }[a.opdracht] || a.opdracht) : '-',
+      label: t('nu.doet_nu', { naam: a.naam }),
+      waarde: a.opdracht ? (['LADEN', 'AUTO', 'VASTHOUDEN', 'VERKOPEN'].includes(a.opdracht) ? t('opdracht.' + a.opdracht) : a.opdracht) : '-',
       kleur: ACTIES.kleuren[a.opdracht],
-      delta: (a.w != null ? (a.w > 20 ? 'laadt ' + watt(a.w) : a.w < -20 ? 'levert ' + watt(-a.w) : 'staat stil') : '') +
-        (a.noodstroom_w ? ' · noodstroom ' + watt(Math.abs(a.noodstroom_w)) : ''),
+      delta: (a.w != null ? (a.w > 20 ? t('nu.laadt', { w: watt(a.w) }) : a.w < -20 ? t('nu.levert', { w: watt(-a.w) }) : t('nu.stil')) : '') +
+        (a.noodstroom_w ? t('nu.noodstroom', { w: watt(Math.abs(a.noodstroom_w)) }) : ''),
     }));
-    lijst.push({ label: 'Prijs nu', waarde: ct(st.prijs), delta: 'per kWh, alles inbegrepen' });
-    lijst.push({ label: 'Huis van het net', waarde: watt(st.net_w), delta: st.net_w < 0 ? 'levert terug' : '' });
-    lijst.push({ label: 'Zon nu', waarde: watt(st.pv_w) });
-    if (sv) lijst.push({ label: 'Kosten vandaag', waarde: eur(sv.k), delta: (sv.kZ - sv.k >= 0 ? 'accu bespaarde ' : 'accu kostte ') + eur(Math.abs(sv.kZ - sv.k)), richting: sv.kZ - sv.k >= 0 ? 'goed' : 'slecht' });
-    if (plan && plan.kosten) lijst.push({ label: 'Plan levert op', waarde: eur(plan.kosten.zonder - plan.kosten.plan), delta: 'tot ' + G.fDagUur.format(new Date(tijdVan(plan.slots[plan.slots.length - 1][0]) + KW)) });
+    lijst.push({ label: t('nu.prijs'), waarde: ct(st.prijs), delta: t('nu.prijs_sub') });
+    lijst.push({ label: t('nu.huis_net'), waarde: watt(st.net_w), delta: st.net_w < 0 ? t('nu.levert_terug') : '' });
+    lijst.push({ label: t('nu.zon'), waarde: watt(st.pv_w) });
+    if (sv) lijst.push({ label: t('nu.kosten'), waarde: eur(sv.k), delta: t(sv.kZ - sv.k >= 0 ? 'nu.bespaarde' : 'nu.kostte', { bedrag: eur(Math.abs(sv.kZ - sv.k)) }), richting: sv.kZ - sv.k >= 0 ? 'goed' : 'slecht' });
+    if (plan && plan.kosten) lijst.push({ label: t('nu.plan_levert'), waarde: eur(plan.kosten.zonder - plan.kosten.plan), delta: t('nu.tot', { tijd: G.fDagUur.format(new Date(tijdVan(plan.slots[plan.slots.length - 1][0]) + KW)) }) });
     tegels($('tegels-nu'), lijst);
 
     if (!plan || !plan.slots || !plan.slots.length) {
-      for (const id of ['g-plan-prijs', 'g-plan-soc', 'g-plan-energie']) G.lijn($(id), { tijden: [], series: [], leeg: 'Nog geen plan ontvangen' });
+      for (const id of ['g-plan-prijs', 'g-plan-soc', 'g-plan-energie']) G.lijn($(id), { tijden: [], series: [], leeg: t('nu.geen_plan') });
       return;
     }
     const S = plan.slots;
     const T = S.map(s => tijdVan(s[0]));
     const vspVanaf = S.findIndex(s => s[7]);
-    const scheiding = vspVanaf > 0 ? { t: T[vspVanaf], label: 'voorspelde prijzen' } : null;
-    $('plan-sub').textContent = 'gemaakt ' + fTijd.format(new Date(plan.gemaakt)) + ' · ' + Math.round(S.length / 4) + ' uur vooruit';
+    const scheiding = vspVanaf > 0 ? { t: T[vspVanaf], label: t('nu.voorspelde_prijzen') } : null;
+    $('plan-sub').textContent = t('nu.plan_sub', { tijd: fTijd.format(new Date(plan.gemaakt)), uren: Math.round(S.length / 4) });
     G.lijn($('g-plan-prijs'), {
-      titel: 'Prijs en plan', tijden: T, groep: 'nu', nu: Date.now(), scheiding,
-      series: [{ naam: 'prijs', kleur: 'var(--s1)', waarden: S.map(s => s[4]), trap: true }],
+      titel: t('plan.kop'), tijden: T, groep: 'nu', nu: Date.now(), scheiding,
+      series: [{ naam: t('serie.prijs'), kleur: 'var(--s1)', waarden: S.map(s => s[4]), trap: true }],
       band: bandVoor(S.map(s => s[1])), fmt: ct, asFmt: v => nl(v * 100, 0) + ' ct', hoogte: 220,
     });
 
@@ -140,17 +141,17 @@
     const gepland = recent.map(() => null).concat(S.map(s => s[3]));
     if (recent.length) gemeten[recent.length] = gepland[recent.length];   // aansluiten
     G.lijn($('g-plan-soc'), {
-      titel: 'Accu-inhoud', tijden: TR, groep: 'nu', nu: Date.now(), yMin: 0, yMax: 100,
+      titel: t('dag.soc'), tijden: TR, groep: 'nu', nu: Date.now(), yMin: 0, yMax: 100,
       series: [
-        { naam: 'gemeten', kleur: 'var(--s2)', waarden: gemeten },
-        { naam: 'gepland', kleur: 'var(--s1)', waarden: gepland, vlak: true, lijn: true },
+        { naam: t('serie.gemeten'), kleur: 'var(--s2)', waarden: gemeten },
+        { naam: t('serie.gepland'), kleur: 'var(--s1)', waarden: gepland, vlak: true, lijn: true },
       ], fmt: pct, hoogte: 190,
     });
     G.lijn($('g-plan-energie'), {
-      titel: 'Verbruik en zon', tijden: T, groep: 'nu', nu: Date.now(),
+      titel: t('energie.kop'), tijden: T, groep: 'nu', nu: Date.now(),
       series: [
-        { naam: 'verbruik', kleur: 'var(--s1)', waarden: S.map(s => s[5] / 1000) },
-        { naam: 'zon', kleur: 'var(--s2)', waarden: S.map(s => s[6] / 1000), vlak: true, lijn: true },
+        { naam: t('serie.verbruik'), kleur: 'var(--s1)', waarden: S.map(s => s[5] / 1000) },
+        { naam: t('serie.zon'), kleur: 'var(--s2)', waarden: S.map(s => s[6] / 1000), vlak: true, lijn: true },
       ], fmt: kw, asFmt: v => nl(v, 1), hoogte: 190,
     });
   }
@@ -165,7 +166,7 @@
     $('dag-vooruit').disabled = d.dag >= vandaagLokaal();
     $('dag-terug').disabled = !!d.eerste_dag && d.dag <= d.eerste_dag;
     $('dag-bron').textContent = fDatumLang.format(new Date(d.dag + 'T12:00:00Z')) +
-      (d.voorspelling_van ? (d.voorspelling_van === d.dag ? ' · voorspelling van begin van de dag' : ' · voorspelling van de dag ervoor') : ' · geen voorspelling bewaard') + (d.leeg ? ' · geen gegevens voor deze dag' : '');
+      (d.voorspelling_van ? t(d.voorspelling_van === d.dag ? 'dag.voorspelling_begin' : 'dag.voorspelling_ervoor') : t('dag.geen_voorspelling')) + (d.leeg ? t('dag.geen_gegevens') : '');
 
     const T = [];
     for (let t = tijdVan(d.van); t < tijdVan(d.tot); t += KW) T.push(t);
@@ -181,49 +182,49 @@
     const sc = d.score;
     // werkelijk en voorspeld over dezelfde kwartieren; de voorspelling voor de hele dag staat er apart naast
     const vg = d.vergelijking || { verbruik: {}, opwek: {} };
-    const deel = x => x.voorspeld == null ? '' : 'voorspeld ' + kwh(x.voorspeld) + ' over dezelfde ' + x.kwartieren + ' kwartieren' +
+    const deel = x => x.voorspeld == null ? '' : t('dag.deel', { kwh: kwh(x.voorspeld), n: x.kwartieren }) +
       (x.afwijking_pct != null ? ' (' + (x.afwijking_pct > 0 ? '+' : '') + nl(x.afwijking_pct, 0) + '%)' : '') +
-      (x.voorspeld_dag != null && x.kwartieren < T.length ? ' · hele dag ' + kwh(x.voorspeld_dag) : '');
+      (x.voorspeld_dag != null && x.kwartieren < T.length ? t('dag.hele_dag', { kwh: kwh(x.voorspeld_dag) }) : '');
     const lijst = [
-      { label: 'Verbruik', waarde: kwh(vg.verbruik.werkelijk), delta: deel(vg.verbruik) },
-      { label: 'Opwek', waarde: kwh(vg.opwek.werkelijk), delta: deel(vg.opwek) },
+      { label: t('dag.t_verbruik'), waarde: kwh(vg.verbruik.werkelijk), delta: deel(vg.verbruik) },
+      { label: t('dag.t_opwek'), waarde: kwh(vg.opwek.werkelijk), delta: deel(vg.opwek) },
     ];
     if (sc) {
-      lijst.push({ label: 'Kosten', waarde: eur(sc.k), delta: 'zonder accu ' + eur(sc.kZ) });
-      lijst.push({ label: 'Accu bespaarde', waarde: eur(sc.kZ - sc.k), richting: sc.kZ - sc.k >= 0 ? 'goed' : 'slecht', delta: sc.kZ - sc.k >= 0 ? '' : 'verlies' });
-      lijst.push({ label: 'Gemiddelde prijs', waarde: ct(sc.p) });
-      lijst.push({ label: 'Gemeten', waarde: sc.n + ' van ' + T.length, delta: 'kwartieren' });
+      lijst.push({ label: t('dag.t_kosten'), waarde: eur(sc.k), delta: t('dag.zonder_accu', { bedrag: eur(sc.kZ) }) });
+      lijst.push({ label: t('dag.accu_bespaarde'), waarde: eur(sc.kZ - sc.k), richting: sc.kZ - sc.k >= 0 ? 'goed' : 'slecht', delta: sc.kZ - sc.k >= 0 ? '' : t('dag.verlies') });
+      lijst.push({ label: t('dag.gem_prijs'), waarde: ct(sc.p) });
+      lijst.push({ label: t('dag.gemeten'), waarde: t('dag.n_van', { n: sc.n, totaal: T.length }), delta: t('dag.kwartieren') });
     }
     tegels($('tegels-dag'), lijst);
 
     const nu = d.dag === vandaagLokaal() ? Date.now() : null;
     G.lijn($('g-dag-verbruik'), {
-      titel: 'Verbruik', tijden: T, groep: 'dag', nu, fmt: kw, asFmt: x => nl(x, 1), hoogte: 210,
+      titel: t('dag.verbruik'), tijden: T, groep: 'dag', nu, fmt: kw, asFmt: x => nl(x, 1), hoogte: 210,
       series: [
-        { naam: 'werkelijk', kleur: 'var(--s1)', waarden: verbruikW.map(x => x == null ? null : x / 1000) },
-        { naam: 'voorspeld', kleur: 'var(--neutraal)', waarden: verbruikV.map(x => x == null ? null : x / 1000) },
+        { naam: t('serie.werkelijk'), kleur: 'var(--s1)', waarden: verbruikW.map(x => x == null ? null : x / 1000) },
+        { naam: t('serie.voorspeld'), kleur: 'var(--neutraal)', waarden: verbruikV.map(x => x == null ? null : x / 1000) },
       ],
     });
     G.lijn($('g-dag-soc'), {
-      titel: 'Accu-inhoud', tijden: T, groep: 'dag', nu, fmt: pct, yMin: 0, yMax: 100, hoogte: 190,
+      titel: t('dag.soc'), tijden: T, groep: 'dag', nu, fmt: pct, yMin: 0, yMax: 100, hoogte: 190,
       series: [
         ...(d.accu_namen || []).map((naam, i) => ({
           naam, kleur: 'var(--s' + (i % 2 + 1) + ')',
           waarden: T.map(t => { const a = m(t, 'accus'); return a && a[naam] ? a[naam].soc : null; }),
         })),
-        { naam: 'gepland (samen)', kleur: 'var(--neutraal)', waarden: T.map(t => v(t, 'soc')) },
+        { naam: t('serie.gepland_samen'), kleur: 'var(--neutraal)', waarden: T.map(t => v(t, 'soc')) },
       ],
     });
     G.lijn($('g-dag-prijs'), {
-      titel: 'Prijs', tijden: T, groep: 'dag', nu, fmt: ct, asFmt: x => nl(x * 100, 0) + ' ct', hoogte: 190,
-      series: [{ naam: 'prijs', kleur: 'var(--s1)', waarden: T.map(t => m(t, 'prijs') != null ? m(t, 'prijs') : v(t, 'prijs')), trap: true }],
+      titel: t('dag.t_prijs'), tijden: T, groep: 'dag', nu, fmt: ct, asFmt: x => nl(x * 100, 0) + ' ct', hoogte: 190,
+      series: [{ naam: t('serie.prijs'), kleur: 'var(--s1)', waarden: T.map(t => m(t, 'prijs') != null ? m(t, 'prijs') : v(t, 'prijs')), trap: true }],
       band: bandVoor(T.map(t => m(t, 'actie'))),
     });
     G.lijn($('g-dag-zon'), {
-      titel: 'Zon', tijden: T, groep: 'dag', nu, fmt: kw, asFmt: x => nl(x, 1), hoogte: 170,
+      titel: t('dag.zon'), tijden: T, groep: 'dag', nu, fmt: kw, asFmt: x => nl(x, 1), hoogte: 170,
       series: [
-        { naam: 'werkelijk', kleur: 'var(--s2)', waarden: T.map(t => m(t, 'pv_w') == null ? null : m(t, 'pv_w') / 1000), vlak: true, lijn: true },
-        { naam: 'voorspeld', kleur: 'var(--neutraal)', waarden: T.map(t => v(t, 'pv_w') == null ? null : v(t, 'pv_w') / 1000) },
+        { naam: t('serie.werkelijk'), kleur: 'var(--s2)', waarden: T.map(t => m(t, 'pv_w') == null ? null : m(t, 'pv_w') / 1000), vlak: true, lijn: true },
+        { naam: t('serie.voorspeld'), kleur: 'var(--neutraal)', waarden: T.map(tt => v(tt, 'pv_w') == null ? null : v(tt, 'pv_w') / 1000) },
       ],
     });
   }
@@ -234,46 +235,46 @@
     const w = d.week;
     const kort = dag => G.fDag.format(new Date(dag + 'T12:00:00Z'));
     if (w && Array.isArray(w.dagen)) {
-      $('week-bron').textContent = 'gemaakt ' + G.fDagUur.format(new Date(w.gemaakt)) + ' · ' + (w.bron || '');
+      $('week-bron').textContent = t('week.gemaakt', { tijd: G.fDagUur.format(new Date(w.gemaakt)) }) + ' · ' + (w.bron || '');
       const totaal = k => w.dagen.reduce((x, y) => x + (y[k] || 0), 0);
       tegels($('tegels-week'), [
-        { label: 'Verwacht verbruik', waarde: kwh(totaal('verbruik'), 0) },
-        { label: 'Verwachte opwek', waarde: kwh(totaal('opwek'), 0) },
-        { label: 'Verwachte kosten', waarde: eur(totaal('kosten')), delta: 'zonder wat de accu bespaart' },
+        { label: t('week.verw_verbruik'), waarde: kwh(totaal('verbruik'), 0) },
+        { label: t('week.verw_opwek'), waarde: kwh(totaal('opwek'), 0) },
+        { label: t('week.verw_kosten'), waarde: eur(totaal('kosten')), delta: t('week.zonder_accu') },
       ]);
       G.staaf($('g-week-kosten'), {
-        titel: 'Verwachte kosten per dag', categorieen: w.dagen.map(x => x.weekdag), tipKop: w.dagen.map(x => kort(x.dag)),
-        kolomNaam: 'Dag', fmt: eur, asFmt: x => '€ ' + nl(x, 0), hoogte: 180,
-        series: [{ naam: 'verwachte kosten', kleur: 'var(--s1)', waarden: w.dagen.map(x => x.kosten) }],
+        titel: t('week.kosten_per_dag'), categorieen: w.dagen.map(x => x.weekdag), tipKop: w.dagen.map(x => kort(x.dag)),
+        kolomNaam: t('week.dag'), fmt: eur, asFmt: x => '€ ' + nl(x, 0), hoogte: 180,
+        series: [{ naam: t('serie.verwachte_kosten'), kleur: 'var(--s1)', waarden: w.dagen.map(x => x.kosten) }],
       });
-      $('t-week').replaceChildren(G.tabel(['Dag', 'Temperatuur', 'Verbruik', 'Opwek', 'Prijs', 'Kosten'],
+      $('t-week').replaceChildren(G.tabel([t('week.dag'), t('week.temperatuur'), t('dag.t_verbruik'), t('dag.t_opwek'), t('week.prijs'), t('dag.t_kosten')],
         w.dagen.map(x => [kort(x.dag), x.temp != null ? nl(x.temp, 0) + ' °C' : '', kwh(x.verbruik), kwh(x.opwek), x.prijs != null ? ct(x.prijs) + (x.prijsBron === 'voorspeld' ? ' *' : x.prijsBron === 'bekend' ? '' : ' ~') : '', eur(x.kosten)])));
-      const n = document.createElement('p'); n.className = 'kaart-sub'; n.textContent = '* voorspelde prijs · ~ gemiddelde van vorige week';
+      const n = document.createElement('p'); n.className = 'kaart-sub'; n.textContent = t('week.voetnoot');
       $('t-week').appendChild(n);
     } else {
       $('week-bron').textContent = '';
       tegels($('tegels-week'), []);
-      G.staaf($('g-week-kosten'), { categorieen: [], series: [], leeg: 'Nog geen weekvoorspelling. Die komt maandagochtend.' });
+      G.staaf($('g-week-kosten'), { categorieen: [], series: [], leeg: t('week.geen') });
       $('t-week').replaceChildren();
     }
 
     // wekelijkse controle: wie hem deed, het verbruiksmodel en wat er is bijgesteld
     const m = w && w.verbruikModel;
-    $('controle-sub').textContent = d.claude ? 'met Claude' : 'eigen berekening (geen CLAUDE_API_KEY)';
+    $('controle-sub').textContent = d.claude ? t('controle.met_claude') : t('controle.eigen');
     $('controle-draai').hidden = !d.kan_draaien;
     $('controle-tekst').textContent = [
-      w && w.claudeFout ? 'Claude kon niet gebruikt worden (' + w.claudeFout + '); de eigen berekening is gebruikt.' : '',
-      !m ? 'Verbruik: het uurprofiel; voor een model met de buitentemperatuur zijn minstens 5 volledige dagen nodig.'
-        : 'Verbruik: ' + nl(m.basis, 1) + ' kWh per dag plus ' + nl(m.perGraad, 2) + ' kWh per graad onder 16 °C (' + m.punten + ' dagen). '
-          + (m.foutModelPct == null ? '' : 'Getoetst op het scorelog zit dit model er gemiddeld ' + nl(m.foutModelPct, 0) + '% naast'
-            + (m.foutProfielPct == null ? '. ' : ', het uurprofiel ' + nl(m.foutProfielPct, 0) + '%. ')
-            + (m.gebruikt === false ? 'Het uurprofiel voorspelt beter en wordt gebruikt.' : 'Het model wordt gebruikt.')),
+      w && w.claudeFout ? t('controle.claude_fout', { fout: w.claudeFout }) : '',
+      !m ? t('controle.profiel')
+        : t('controle.model', { basis: nl(m.basis, 1), graad: nl(m.perGraad, 2), punten: m.punten })
+          + (m.foutModelPct == null ? '' : t('controle.toets', { model: nl(m.foutModelPct, 0) })
+            + (m.foutProfielPct == null ? t('controle.toets_punt') : t('controle.toets_profiel', { profiel: nl(m.foutProfielPct, 0) }))
+            + t(m.gebruikt === false ? 'controle.profiel_beter' : 'controle.model_gebruikt')),
       w && w.waarom ? w.waarom : '',
     ].filter(Boolean).join(' ');
     const logboek = (d.config_log || []).slice().reverse();
-    $('t-controle').replaceChildren(...(logboek.length ? [G.tabel(['Wanneer', 'Door', 'Wijziging', 'Waarom'], logboek.map(r => [
+    $('t-controle').replaceChildren(...(logboek.length ? [G.tabel([t('log.wanneer'), t('log.door'), t('log.wijziging'), t('log.waarom')], logboek.map(r => [
       G.fDagUur.format(new Date(r.t)), r.wie,
-      Object.keys(r.wijzigingen).map(k => k + ': ' + (r.wijzigingen[k].oud == null ? 'standaard' : r.wijzigingen[k].oud) + ' → ' + r.wijzigingen[k].nieuw).join(', '),
+      Object.keys(r.wijzigingen).map(k => k + ': ' + (r.wijzigingen[k].oud == null ? t('log.standaard') : r.wijzigingen[k].oud) + ' → ' + r.wijzigingen[k].nieuw).join(', '),
       r.waarom || '']))] : []));
 
     // terugblik uit het scorelog
@@ -283,52 +284,41 @@
     const besparing = dagen.map(k => rij(k).kZ - rij(k).k);
     const volledig = dagen.filter(k => rij(k).n >= 90);
     const afw = volledig.filter(k => rij(k).vV && werkelijk(k)).map(k => Math.abs(rij(k).vV - werkelijk(k)) / werkelijk(k) * 100);
-    $('terug-sub').textContent = dagen.length ? dagen.length + ' dagen, waarvan ' + volledig.length + ' volledig gemeten' : '';
-    $('terug-tekst').textContent = (w && w.terugblikTekst) || (dagen.length ? '' : 'Na een paar volledige dagen verschijnt hier de terugblik.');
+    $('terug-sub').textContent = dagen.length ? t('terug.sub', { n: dagen.length, volledig: volledig.length }) : '';
+    $('terug-tekst').textContent = (w && w.terugblikTekst) || (dagen.length ? '' : t('terug.leeg_tekst'));
     tegels($('tegels-terug'), dagen.length ? [
-      { label: 'Bespaard', waarde: eur(besparing.reduce((a, b) => a + b, 0)), delta: 'over ' + dagen.length + ' dagen' },
-      { label: 'Afwijking verbruik', waarde: afw.length ? nl(afw.reduce((a, b) => a + b, 0) / afw.length, 0) + '%' : '-', delta: 'gemiddeld per volledige dag' },
-      { label: 'Gemiddelde prijs', waarde: ct(dagen.reduce((x, k) => x + (rij(k).p || 0), 0) / dagen.length) },
+      { label: t('terug.t_bespaard'), waarde: eur(besparing.reduce((a, b) => a + b, 0)), delta: t('terug.over', { n: dagen.length }) },
+      { label: t('terug.afwijking'), waarde: afw.length ? nl(afw.reduce((a, b) => a + b, 0) / afw.length, 0) + '%' : '-', delta: t('terug.gem_dag') },
+      { label: t('dag.gem_prijs'), waarde: ct(dagen.reduce((x, k) => x + (rij(k).p || 0), 0) / dagen.length) },
     ] : []);
     G.staaf($('g-terug-verbruik'), {
-      titel: 'Verbruik per dag', categorieen: dagen.map(k => kort(k).split(' ').slice(0, 2).join(' ')), tipKop: dagen.map(kort), kolomNaam: 'Dag',
-      fmt: x => kwh(x), asFmt: x => nl(x, 0), hoogte: 190, leeg: 'Nog geen afgeronde dagen',
+      titel: t('terug.verbruik'), categorieen: dagen.map(k => kort(k).split(' ').slice(0, 2).join(' ')), tipKop: dagen.map(kort), kolomNaam: t('week.dag'),
+      fmt: x => kwh(x), asFmt: x => nl(x, 0), hoogte: 190, leeg: t('terug.geen_dagen'),
       series: [
-        { naam: 'werkelijk', kleur: 'var(--s1)', waarden: dagen.map(werkelijk) },
-        { naam: 'voorspeld', kleur: 'var(--neutraal)', waarden: dagen.map(k => rij(k).vV) },
+        { naam: t('serie.werkelijk'), kleur: 'var(--s1)', waarden: dagen.map(werkelijk) },
+        { naam: t('serie.voorspeld'), kleur: 'var(--neutraal)', waarden: dagen.map(k => rij(k).vV) },
       ],
     });
     G.staaf($('g-terug-besparing'), {
-      titel: 'Bespaard per dag', categorieen: dagen.map(k => kort(k).split(' ').slice(0, 2).join(' ')), tipKop: dagen.map(kort), kolomNaam: 'Dag',
-      fmt: eur, asFmt: x => nl(x, 2), hoogte: 170, leeg: 'Nog geen afgeronde dagen',
-      series: [{ naam: 'bespaard', kleur: 'var(--s1)', kleurVan: x => x >= 0 ? 'var(--s1)' : 'var(--kritiek)', waarden: besparing }],
+      titel: t('terug.bespaard'), categorieen: dagen.map(k => kort(k).split(' ').slice(0, 2).join(' ')), tipKop: dagen.map(kort), kolomNaam: t('week.dag'),
+      fmt: eur, asFmt: x => nl(x, 2), hoogte: 170, leeg: t('terug.geen_dagen'),
+      series: [{ naam: t('serie.bespaard'), kleur: 'var(--s1)', kleurVan: x => x >= 0 ? 'var(--s1)' : 'var(--kritiek)', waarden: besparing }],
     });
   }
 
   // ---------- MODEL ----------
-  const UITLEG = {
-    MIN_MARGE: ['0', 'extra drempel voor laden van het net, bovenop verlies en slijtage (€/kWh)'],
-    SLIJTAGE: ['0,02', 'geschatte slijtagekosten per ontladen kWh (€)'],
-    LAAG_W: ['250', 'vermogen per accu (W) waaronder het rendement duidelijk slechter is'],
-    ETA_LAAG_KORTING: ['0,05', 'rendementsverlies per richting onder dat vermogen'],
-    EEN_ACCU_ONDER_W: ['600', 'bij minder vraag (W) regelt één accu en houdt de andere vast'],
-    VERBRUIK_FACTOR: ['1', 'schaal op de verbruiksvoorspelling'],
-    PV_SCHAAL: ['1', 'schaal op de zonvoorspelling'],
-    KOUD_STOP: ['1', 'accutemperatuur (°C) waaronder niet van het net geladen wordt'],
-    VOORSPELLING_VERTROUWEN: ['1', 'hoe zwaar voorspelde prijzen meetellen; lager = minder gokken op voorspelde pieken en dalen'],
-    TERUGLEVERKOSTEN: ['0', 'wat de leverancier rekent per teruggeleverde kWh na het einde van salderen (€)'],
-    VOORZICHTIG: ['0', 'gewicht van een somber scenario (minder zon, meer verbruik); 0 = uit'],
-    LADEN_AFBOUWEN_VANAF: ['100', 'laadniveau (%) waarboven het laadvermogen afneemt; 100 = uit'],
-  };
+  const STANDAARD = { MIN_MARGE: 0, SLIJTAGE: 0.02, LAAG_W: 250, ETA_LAAG_KORTING: 0.05, EEN_ACCU_ONDER_W: 600, VERBRUIK_FACTOR: 1, PV_SCHAAL: 1,
+    KOUD_STOP: 1, VOORSPELLING_VERTROUWEN: 1, TERUGLEVERKOSTEN: 0, VOORZICHTIG: 0, LADEN_AFBOUWEN_VANAF: 100 };
+  const uitleg = k => (k in STANDAARD ? t('uitleg.' + k) : '');
   async function laadModel() {
     const d = await haal('/api/model');
     const m = d.model || {};
     const dr = m.drempel || {};
     tegels($('tegels-model'), [
-      { label: 'Rendement (heen en terug)', waarde: m.eta ? nl(m.eta * m.eta * 100, 0) + '%' : '-', delta: m.eta_tekst || '' },
-      { label: 'Laden loont boven', waarde: dr.factor ? 'prijs × ' + nl(dr.factor, 2) : '-', delta: dr.factor ? '+ ' + nl((dr.slijtage + dr.marge) * 100, 1) + ' ct slijtage en marge' : '' },
-      { label: 'Zonfactor', waarde: m.pvFactor ? nl(m.pvFactor, 2) : '-', delta: 'W opwek per W/m² instraling' + (m.nKal ? ', ' + m.nKal + ' meetpunten' : '') },
-      { label: 'Kwartieren bewaard', waarde: d.opslag ? nl(d.opslag.kwartieren, 0) : '-', delta: d.opslag && d.opslag.van ? 'sinds ' + G.fDag.format(new Date(tijdVan(d.opslag.van))) : '' },
+      { label: t('model.rendement'), waarde: m.eta ? nl(m.eta * m.eta * 100, 0) + '%' : '-', delta: m.eta_tekst || '' },
+      { label: t('model.laden_loont'), waarde: dr.factor ? t('model.prijs_x', { factor: nl(dr.factor, 2) }) : '-', delta: dr.factor ? t('model.slijtage_marge', { ct: nl((dr.slijtage + dr.marge) * 100, 1) }) : '' },
+      { label: t('model.zonfactor'), waarde: m.pvFactor ? nl(m.pvFactor, 2) : '-', delta: t('model.zonfactor_sub') + (m.nKal ? t('model.meetpunten', { n: m.nKal }) : '') },
+      { label: t('model.kwartieren'), waarde: d.opslag ? nl(d.opslag.kwartieren, 0) : '-', delta: d.opslag && d.opslag.van ? t('model.sinds', { datum: G.fDag.format(new Date(tijdVan(d.opslag.van))) }) : '' },
     ]);
     const p = d.profiel;
     if (p && p.werkdag) {
@@ -337,56 +327,56 @@
       const offset = new Date(basis).getTime() - Date.parse(new Date(basis).toLocaleString('sv-SE', { timeZone: 'Europe/Amsterdam' }).replace(' ', 'T') + 'Z');
       const T = Array.from({ length: 24 }, (_, u) => basis + offset + u * 3600000);
       G.lijn($('g-profiel'), {
-        titel: 'Verbruikspatroon', tijden: T, stapMs: 3600000, tijdFmt: t => G.fUur.format(new Date(t)), fmt: kw, asFmt: x => nl(x, 1), hoogte: 200, yMin: 0,
+        titel: t('profiel.kop'), tijden: T, stapMs: 3600000, tijdFmt: t => G.fUur.format(new Date(t)), fmt: kw, asFmt: x => nl(x, 1), hoogte: 200, yMin: 0,
         series: [
-          { naam: 'werkdag', kleur: 'var(--s1)', waarden: p.werkdag },
-          { naam: 'weekend', kleur: 'var(--s2)', waarden: p.weekend },
+          { naam: t('serie.werkdag'), kleur: 'var(--s1)', waarden: p.werkdag },
+          { naam: t('serie.weekend'), kleur: 'var(--s2)', waarden: p.weekend },
         ],
       });
-    } else G.lijn($('g-profiel'), { tijden: [], series: [], leeg: 'Nog geen verbruikspatroon ontvangen' });
+    } else G.lijn($('g-profiel'), { tijden: [], series: [], leeg: t('model.geen_patroon') });
     const c = d.config || {};
-    $('model-waarom').textContent = (d.wijzigingen && d.wijzigingen.length ? 'Laatste wijzigingen: ' + d.wijzigingen.join(', ') + '. ' : '') + (d.waarom || '');
-    $('t-config').replaceChildren(G.tabel(['Instelling', 'Nu', 'Standaard', 'Betekenis'],
-      Object.keys(UITLEG).map(k => [k, c[k] != null ? Number(c[k]).toLocaleString('nl-NL', { maximumFractionDigits: 3 }) : UITLEG[k][0], UITLEG[k][0], UITLEG[k][1]]), [3]));
+    $('model-waarom').textContent = (d.wijzigingen && d.wijzigingen.length ? t('model.laatste_wijz', { lijst: d.wijzigingen.join(', ') }) : '') + (d.waarom || '');
+    $('t-config').replaceChildren(G.tabel([t('model.instelling'), t('model.nu'), t('model.standaard'), t('model.betekenis')],
+      Object.keys(STANDAARD).map(k => [k, nl(c[k] != null ? c[k] : STANDAARD[k], 3).replace(/(,|\.)?0+$/, ''), nl(STANDAARD[k], 3).replace(/(,|\.)?0+$/, ''), uitleg(k)]), [3]));
     $('t-config').querySelectorAll('tbody td:last-child').forEach(td => { td.className = 'uitleg'; });
   }
 
   // ---------- schaduwmodus ----------
   async function laadSchaduw() {
     const d = await haal('/api/schaduw');
-    const t = d.totals || {};
+    const tot = d.totals || {};
     const tegel = (label, x) => ({
       label, waarde: x && x.quarters ? nl(100 * x.same / x.quarters, 0) + '%' : '-',
-      delta: x && x.quarters ? x.same + ' van ' + x.quarters + ' kwartieren gelijk' + (x.errors ? ', ' + x.errors + ' zonder plan' : '') : 'nog geen metingen',
+      delta: x && x.quarters ? t('schaduw.gelijk', { same: x.same, n: x.quarters }) + (x.errors ? t('schaduw.zonder_plan', { n: x.errors }) : '') : t('schaduw.geen_metingen'),
     });
-    const week = t['7d'] || {};
+    const week = tot['7d'] || {};
     tegels($('tegels-schaduw'), [
-      tegel('Zelfde besluit, 24 uur', t['24h']), tegel('Zelfde besluit, 7 dagen', week), tegel('Zelfde besluit, 30 dagen', t['30d']),
-      { label: 'Zelfde plan (7 dagen)', waarde: week.plan_match_pct != null ? nl(week.plan_match_pct, 1) + '%' : '-', delta: 'kwartieren in het hele plan met dezelfde actie' },
+      tegel(t('schaduw.24u'), tot['24h']), tegel(t('schaduw.7d'), week), tegel(t('schaduw.30d'), tot['30d']),
+      { label: t('schaduw.plan7'), waarde: week.plan_match_pct != null ? nl(week.plan_match_pct, 1) + '%' : '-', delta: t('schaduw.plan_sub') },
     ]);
     const lijst = d.differences || [];
     // bronnen die nu niet bereikbaar zijn (prijzen, voorspelling, zon): de container plant dan met oude gegevens
-    const NAMEN = { frank: 'prijzen (Frank Energie)', energyzero: 'prijzen (EnergyZero)', epexpredictor: 'prijsvoorspelling', 'open-meteo': 'zonvoorspelling' };
+    const NAMEN = k => (['frank', 'energyzero', 'epexpredictor', 'open-meteo'].includes(k) ? t('bron.' + k) : k);
     const storingen = Object.entries(d.sources || {}).filter(([, b]) => b.failures).map(([naam, b]) =>
-      (NAMEN[naam] || naam) + ' niet bereikbaar' + (b.ok_at ? ', laatst gelukt ' + G.fDag.format(new Date(b.ok_at)) + ' ' + fTijd.format(new Date(b.ok_at)) : ''));
-    $('schaduw-uitleg').textContent = (storingen.length ? 'Let op: ' + storingen.join('; ') + '. ' : '') +
-      (lijst.length ? 'Laatste kwartieren waarin de besluiten verschilden:' : 'Geen verschillen of fouten gevonden.');
+      t('schaduw.onbereikbaar', { bron: NAMEN(naam) }) + (b.ok_at ? t('schaduw.laatst', { tijd: G.fDag.format(new Date(b.ok_at)) + ' ' + fTijd.format(new Date(b.ok_at)) }) : ''));
+    $('schaduw-uitleg').textContent = (storingen.length ? t('schaduw.let_op', { lijst: storingen.join('; ') }) : '') +
+      t(lijst.length ? 'schaduw.verschillen' : 'schaduw.geen_verschillen');
     const rijen = lijst.map(v => [
       G.fDag.format(new Date(tijdVan(v.quarter))) + ' ' + fTijd.format(new Date(tijdVan(v.quarter))), v.homey_action || '-', v.planner_action || '-',
-      v.error ? 'geen plan: ' + v.error : (v.plan_match_pct != null ? nl(v.plan_match_pct, 1) + '% van het plan gelijk' : '-')]);
-    $('t-schaduw').replaceChildren(rijen.length ? G.tabel(['Kwartier', 'Homey', 'Container', 'Toelichting'], rijen, [3]) : document.createTextNode(''));
+      v.error ? t('schaduw.geen_plan', { fout: v.error }) : (v.plan_match_pct != null ? t('schaduw.plan_gelijk', { pct: nl(v.plan_match_pct, 1) }) : '-')]);
+    $('t-schaduw').replaceChildren(rijen.length ? G.tabel([t('schaduw.kwartier'), 'Homey', t('schaduw.container'), t('schaduw.toelichting')], rijen, [3]) : document.createTextNode(''));
   }
 
   $('controle-draai').addEventListener('click', async e => {
     const knop = e.target, m = $('melding');
-    knop.disabled = true; knop.textContent = 'Bezig...';
+    knop.disabled = true; knop.textContent = t('controle.bezig');
     try {
       const r = await fetch('/api/weekcontrole', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Laadplanner': '1' }, body: '{}' });
       const d = await r.json().catch(() => ({}));
       m.hidden = r.ok;
-      if (!r.ok) m.textContent = 'Weekcontrole mislukt: ' + (d.fout || 'server gaf ' + r.status);
+      if (!r.ok) m.textContent = t('controle.mislukt', { fout: d.fout || t('fout.server', { status: r.status }) });
       await laadWeek();
-    } finally { knop.disabled = false; knop.textContent = 'Nu draaien'; }
+    } finally { knop.disabled = false; knop.textContent = t('controle.draai'); }
   });
 
   // ---------- instellingen ----------
@@ -397,8 +387,8 @@
     const rij = el('tr', { className: 'accu' },
       el('td', {}, el('input', { type: 'text', name: 'name', value: b.name, pattern: '[a-z0-9][a-z0-9\\-]{0,29}', required: true, size: 10 })),
       ...Object.keys(velden).map(k => el('td', {}, getalVeld(k, b[k], velden[k].min, velden[k].max))),
-      el('td', {}, el('input', { type: 'checkbox', name: 'controlled', checked: b.controlled !== false, ariaLabel: 'Doet mee in het plan' })),
-      el('td', {}, el('button', { type: 'button', className: 'knop', textContent: 'Verwijderen', onclick: () => { rij.remove(); accuKnoppen(); } })));
+      el('td', {}, el('input', { type: 'checkbox', name: 'controlled', checked: b.controlled !== false, ariaLabel: t('inst.doet_mee') })),
+      el('td', {}, el('button', { type: 'button', className: 'knop', textContent: t('inst.verwijder'), onclick: () => { rij.remove(); accuKnoppen(); } })));
     return rij;
   }
   function accuKnoppen() {
@@ -409,31 +399,31 @@
   function toonInstellingen(d) {
     instStand = d;
     const p = d.profiel, v = d.velden;
-    $('inst-melding').textContent = !d.kan_wijzigen ? 'Alleen lezen. Stel DASHBOARD_WACHTWOORD in om hier instellingen te wijzigen.'
-      : !d.stuurt ? 'De container stuurt nu niet aan (het oude Homey-script plant nog, of de koppeling is stil). Wat je hier instelt geldt pas zodra Accu-Uitvoerder de container om het plan vraagt.' + (d.homey_leert ? ' De eerste acht planner-instellingen stelt het Homey-script zolang zelf bij.' : '')
-      : !d.bevestigd ? 'Eerste keer: dit is het referentiehuis. Loop de gegevens na, of laad onderaan een voorbeeld, en kies Opslaan. De logische namen van de accu\'s (zoals accu-1) moeten gelijk zijn aan die in het script Accu-Uitvoerder.' : '';
+    $('inst-melding').textContent = !d.kan_wijzigen ? t('inst.alleen_lezen')
+      : !d.stuurt ? t('inst.stuurt_niet') + (d.homey_leert ? t('inst.homey_leert') : '')
+      : !d.bevestigd ? t('inst.eerste_keer') : '';
     $('inst-accus').replaceChildren(
-      el('thead', {}, el('tr', {}, ...['Naam', ...Object.values(v.accu).map(x => x.label), 'In het plan', ''].map(t => el('th', { textContent: t })))),
+      el('thead', {}, el('tr', {}, ...[t('inst.naam'), ...Object.values(v.accu).map(x => x.label), t('inst.in_plan'), ''].map(x => el('th', { textContent: x })))),
       el('tbody', {}, ...p.batteries.map(b => accuRij(b, v.accu))));
     $('inst-profiel').replaceChildren(
       ...Object.keys(v.getallen).map(k => el('label', {}, v.getallen[k].label, getalVeld(k, p[k], v.getallen[k].min, v.getallen[k].max))),
-      el('label', {}, 'Salderen eindigt op', el('input', { type: 'date', name: 'net_metering_until', value: p.net_metering_until.slice(0, 10), required: true })),
+      el('label', {}, t('inst.salderen'), el('input', { type: 'date', name: 'net_metering_until', value: p.net_metering_until.slice(0, 10), required: true })),
       ...Object.keys(v.keuzes).map(k => el('label', {}, v.keuzes[k].label, el('select', { name: k }, ...Object.keys(v.keuzes[k].opties).map(o => el('option', { value: o, textContent: v.keuzes[k].opties[o], selected: p[k] === o }))))),
       ...Object.keys(v.vinkjes).map(k => el('label', { className: 'vinkje' }, el('input', { type: 'checkbox', name: k, checked: !!p[k] }), v.vinkjes[k])));
     $('inst-planner').replaceChildren(
-      el('thead', {}, el('tr', {}, ...['Instelling', 'Waarde', 'Standaard', 'Bereik', 'Betekenis'].map(t => el('th', { textContent: t })))),
-      el('tbody', {}, ...d.instellingen.map(t => el('tr', {},
-        el('td', { className: 'tekst', textContent: t.naam }),
-        el('td', {}, getalVeld('t:' + t.naam, t.waarde, t.min, t.max)),
-        el('td', { textContent: nl(t.standaard, 3) }), el('td', { textContent: nl(t.min, 2) + ' – ' + nl(t.max, 2) }),
-        el('td', { className: 'uitleg', textContent: (UITLEG[t.naam] || ['', ''])[1] })))));
+      el('thead', {}, el('tr', {}, ...[t('model.instelling'), t('model.waarde'), t('model.standaard'), t('model.bereik'), t('model.betekenis')].map(x => el('th', { textContent: x })))),
+      el('tbody', {}, ...d.instellingen.map(r => el('tr', {},
+        el('td', { className: 'tekst', textContent: r.naam }),
+        el('td', {}, getalVeld('t:' + r.naam, r.waarde, r.min, r.max)),
+        el('td', { textContent: nl(r.standaard, 3) }), el('td', { textContent: nl(r.min, 2) + ' – ' + nl(r.max, 2) }),
+        el('td', { className: 'uitleg', textContent: uitleg(r.naam) })))));
     $('inst-voorbeeld').replaceChildren(...d.voorbeelden.map(x => el('option', { value: x.id, textContent: x.naam })));
-    const beschrijf = () => { const x = d.voorbeelden.find(y => y.id === $('inst-voorbeeld').value); $('inst-voorbeeld-tekst').textContent = x ? x.beschrijving + ' Laden vervangt je huidige profiel en planner-instellingen.' : ''; };
+    const beschrijf = () => { const x = d.voorbeelden.find(y => y.id === $('inst-voorbeeld').value); $('inst-voorbeeld-tekst').textContent = x ? x.beschrijving + t('inst.laden_vervangt') : ''; };
     $('inst-voorbeeld').onchange = beschrijf; beschrijf();
-    const toon = x => x == null ? 'standaard' : typeof x === 'object' ? JSON.stringify(x) : String(x);
+    const toon = x => x == null ? t('log.standaard') : typeof x === 'object' ? JSON.stringify(x) : String(x);
     const logboek = (d.logboek || []).slice().reverse();
-    $('inst-logboek').replaceChildren(logboek.length ? G.tabel(['Wanneer', 'Door', 'Wijziging', 'Waarom'], logboek.map(r => [
-      G.fDagUur.format(new Date(r.t)), r.wie, Object.keys(r.wijzigingen).map(k => k + ': ' + toon(r.wijzigingen[k].oud) + ' → ' + toon(r.wijzigingen[k].nieuw)).join('; '), r.waarom || ''])) : el('p', { className: 'kaart-sub', textContent: 'Nog geen wijzigingen.' }));
+    $('inst-logboek').replaceChildren(logboek.length ? G.tabel([t('log.wanneer'), t('log.door'), t('log.wijziging'), t('log.waarom')], logboek.map(r => [
+      G.fDagUur.format(new Date(r.t)), r.wie, Object.keys(r.wijzigingen).map(k => k + ': ' + toon(r.wijzigingen[k].oud) + ' → ' + toon(r.wijzigingen[k].nieuw)).join('; '), r.waarom || ''])) : el('p', { className: 'kaart-sub', textContent: t('log.geen') }));
     document.querySelectorAll('#tab-instellingen input, #tab-instellingen select, #tab-instellingen button').forEach(e => { e.disabled = !d.kan_wijzigen; });
     document.querySelector('label.knop:has(#inst-import)').hidden = !d.kan_wijzigen;
     accuKnoppen();
@@ -442,9 +432,9 @@
   async function zetInstellingen(wijziging, klaar) {
     const r = await fetch('/api/instellingen', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Laadplanner': '1' }, body: JSON.stringify(wijziging) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { $('inst-status').textContent = 'Niet opgeslagen: ' + (d.fout || 'server gaf ' + r.status); return; }
+    if (!r.ok) { $('inst-status').textContent = t('inst.niet_opgeslagen', { fout: d.fout || t('fout.server', { status: r.status }) }); return; }
     toonInstellingen(d);
-    $('inst-status').textContent = klaar + ' Het geldt vanaf het volgende plan.';
+    $('inst-status').textContent = klaar + t('inst.volgend_plan');
   }
   $('inst-accu-erbij').addEventListener('click', () => {
     const n = document.querySelectorAll('#inst-accus tr.accu').length + 1;
@@ -466,40 +456,40 @@
     // alleen planner-instellingen meesturen die je veranderd hebt, zodat de rest bijgesteld kan blijven worden
     const instellingen = {};
     for (const t of instStand.instellingen) { const w = getal(e.target.elements['t:' + t.naam]); if (w !== t.waarde) instellingen[t.naam] = w; }
-    zetInstellingen({ profiel, instellingen, bevestigd: true }, 'Opgeslagen.');
+    zetInstellingen({ profiel, instellingen, bevestigd: true }, t('inst.opgeslagen'));
   });
   $('inst-voorbeeld-laad').addEventListener('click', () => {
-    if (confirm('Het voorbeeld vervangt je huidige profiel en planner-instellingen. Doorgaan?')) zetInstellingen({ voorbeeld: $('inst-voorbeeld').value }, 'Voorbeeld geladen.');
+    if (confirm(t('inst.bevestig_voorbeeld'))) zetInstellingen({ voorbeeld: $('inst-voorbeeld').value }, t('inst.voorbeeld_geladen'));
   });
   $('inst-import').addEventListener('change', async e => {
     const bestand = e.target.files[0];
     e.target.value = '';
     if (!bestand) return;
     let data;
-    try { data = JSON.parse(await bestand.text()); } catch (fout) { $('inst-status').textContent = 'Niet geïmporteerd: het bestand is geen geldige JSON.'; return; }
-    if (confirm('De import vervangt je huidige profiel en planner-instellingen. Doorgaan?')) zetInstellingen({ importeer: data }, 'Geïmporteerd.');
+    try { data = JSON.parse(await bestand.text()); } catch (fout) { $('inst-status').textContent = t('inst.geen_json'); return; }
+    if (confirm(t('inst.bevestig_import'))) zetInstellingen({ importeer: data }, t('inst.geimporteerd'));
   });
 
   // ---------- sturing: strategie en handmatig ingrijpen ----------
-  const ACTIE_NAAM = { LADEN: 'laden', VASTHOUDEN: 'vasthouden', AUTO: 'nul op de meter' };
+  const ACTIE_NAAM = new Proxy({}, { get: (_, k) => t('actienaam.' + k) });
   function toonSturing(d) {
     const o = d.override;
     $('sturing-strategie').value = d.strategie;
     document.querySelectorAll('#kaart-sturing select, #kaart-sturing button').forEach(e => { e.disabled = !d.kan_wijzigen; });
     document.querySelectorAll('[data-override]').forEach(b => b.setAttribute('aria-pressed', String(!!o && o.actie === b.dataset.override)));
     if (d.kan_wijzigen) $('sturing-opheffen').disabled = !o;
-    $('sturing-sub').textContent = o ? 'handmatig: ' + ACTIE_NAAM[o.actie] : ({ nul_op_de_meter: 'alleen nul op de meter', eigen_verbruik_zon: 'eigen verbruik zon' }[d.strategie] || 'volgt het plan');
+    $('sturing-sub').textContent = o ? t('sturing.handmatig_sub', { actie: ACTIE_NAAM[o.actie] }) : t({ nul_op_de_meter: 'sturing.nul_sub', eigen_verbruik_zon: 'sturing.zon_sub' }[d.strategie] || 'sturing.plan_sub');
     $('sturing-tekst').textContent = !d.kan_wijzigen
-      ? 'Alleen lezen. Stel DASHBOARD_WACHTWOORD in om hier de strategie te kiezen of handmatig in te grijpen.'
-      : o ? 'Handmatig ' + ACTIE_NAAM[o.actie] + ' tot ' + fTijd.format(new Date(o.tot)) + (o.bron === 'homey' ? ' (ingesteld in Homey)' : '') + '. Daarna volgt de planner weer de strategie. De veiligheidsregels (zekering, reserve, kou) blijven gelden.'
-        : 'Een wijziging gaat in bij de eerstvolgende melding van Homey: binnen een minuut, of anders bij het volgende kwartier.';
-    if (d.kan_wijzigen && !d.stuurt) $('sturing-tekst').textContent = 'Let op: de container stuurt nu niet (geen stap van de Accu-Uitvoerder in de laatste 20 minuten). ' + (o || d.strategie !== 'maximale_besparing' ? 'Wat hier is ingesteld gaat pas gelden zodra de container stuurt.' : 'Wat je hier instelt gaat pas gelden zodra de container stuurt.');
+      ? t('sturing.alleen_lezen')
+      : o ? t('sturing.handmatig_tot', { actie: ACTIE_NAAM[o.actie], tijd: fTijd.format(new Date(o.tot)) }) + (o.bron === 'homey' ? t('sturing.uit_homey') : '') + t('sturing.daarna')
+        : t('sturing.wijziging');
+    if (d.kan_wijzigen && !d.stuurt) $('sturing-tekst').textContent = t('sturing.let_op') + t(o || d.strategie !== 'maximale_besparing' ? 'sturing.pas_gelden1' : 'sturing.pas_gelden2');
   }
   async function laadSturing() { toonSturing(await haal('/api/sturing')); }
   async function zetSturing(wijziging) {
     const r = await fetch('/api/sturing', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Laadplanner': '1' }, body: JSON.stringify(wijziging) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { const m = $('melding'); m.hidden = false; m.textContent = 'Wijzigen mislukt: ' + (d.fout || 'server gaf ' + r.status); return; }
+    if (!r.ok) { const m = $('melding'); m.hidden = false; m.textContent = t('sturing.mislukt', { fout: d.fout || t('fout.server', { status: r.status }) }); return; }
     $('melding').hidden = true;
     toonSturing(d);
   }
@@ -520,7 +510,7 @@
       if (tab !== 'nu') zetStatus(await haal('/api/nu'));
       await LADERS[tab]();
     } catch (e) {
-      const m = $('melding'); m.hidden = false; m.textContent = 'Gegevens ophalen mislukt: ' + e.message;
+      const m = $('melding'); m.hidden = false; m.textContent = t('fout.ophalen', { fout: e.message });
     }
   }
   document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => toon(b.dataset.tab)));
