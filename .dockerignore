@@ -3,7 +3,8 @@
 .github
 data/
 tests/
-homey/
+homey/*
+!homey/Accu-Uitvoerder.js
 docs/
 .env
 **/__pycache__
