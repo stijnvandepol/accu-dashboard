@@ -36,12 +36,18 @@
       for (const z of keuze.zon) rolVan[z.id] = 'zon';
       for (const b of keuze.accus) { rolVan[b.id] = 'accu'; driverVan[b.id] = b.driver; naamVan[b.id] = b.naam; }
     }
+    // a battery without a saved name gets the next free name of the profile, so two batteries never start equal
+    const vrij = [...d.accus].sort().filter(n => !Object.values(naamVan).includes(n));
+    for (const a of d.apparaten) if (rolVan[a.id] === 'accu' && !naamVan[a.id]) naamVan[a.id] = vrij.shift() || d.accus[0];
     const rolSel = {}, driverSel = {}, naamSel = {};
     const rijen = d.apparaten.filter(a => rolVan[a.id] || a.capabilities.includes('measure_power') || a.capabilities.includes('measure_battery')).map(a => {
       rolSel[a.id] = el('select', {}, ...ROLLEN.map(r => el('option', { value: r, textContent: t('start.rol.' + (r || 'geen')), selected: r === rolVan[a.id] })));
       driverSel[a.id] = el('select', {}, ...['marstek_venus', 'homey_target_power'].map(x => el('option', { value: x, textContent: x, selected: x === driverVan[a.id] })));
       naamSel[a.id] = el('select', {}, ...d.accus.map(n => el('option', { value: n, textContent: n, selected: n === naamVan[a.id] })));
-      return el('tr', {}, el('td', { textContent: a.naam || a.id }), el('td', { textContent: a.klasse }), el('td', {}, rolSel[a.id]), el('td', {}, driverSel[a.id], naamSel[a.id]));
+      const accuKeuze = el('td', {}, driverSel[a.id], naamSel[a.id]);
+      const toonAccu = () => { accuKeuze.hidden = rolSel[a.id].value !== 'accu'; };
+      rolSel[a.id].addEventListener('change', toonAccu); toonAccu();
+      return el('tr', {}, el('td', { textContent: a.naam || a.id }), el('td', { textContent: a.klasse }), el('td', {}, rolSel[a.id]), accuKeuze);
     });
     const status = el('span', { className: 'kaart-sub' });
     const opslaan = el('button', { type: 'button', className: 'knop knop-hoofd', textContent: t('start.apparaten_opslaan') });
