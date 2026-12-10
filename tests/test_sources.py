@@ -148,6 +148,19 @@ class PriceSources(unittest.TestCase):
         self.assertEqual(prices[-1].start_ms, last)  # exactly the planning horizon, not further
         self.assertEqual(prices[1].start_ms - prices[0].start_ms, 15 * MINUTE)
 
+    def test_day_night_tariff(self):
+        cfg = replace(PlannerConfig(), price_source='vast', fixed_price=0.30, fixed_price_night=0.22)
+        wednesday = parse_iso('2026-12-09T00:00:00Z')  # local time is one hour ahead of UTC in winter
+        by_hour = {}
+        for p in sources.prices(wednesday, cfg, self.cache):
+            local = (p.start_ms - wednesday) // HOUR_MS + 1
+            by_hour.setdefault(local, p.buy)
+        self.assertEqual((by_hour[6], by_hour[7], by_hour[22], by_hour[23]), (0.22, 0.30, 0.30, 0.22))
+        saturday = parse_iso('2026-12-12T10:00:00Z')
+        self.assertEqual({p.buy for p in sources.prices(saturday, cfg, self.cache)[:8]}, {0.22})  # weekend: night
+        flat = replace(cfg, fixed_price_night=0)
+        self.assertEqual({p.buy for p in sources.prices(wednesday, flat, self.cache)}, {0.30})
+
     def test_fixed_tariff_in_the_plan(self):
         """Buy is the fixed price; export is worth the buy price under net metering and the feed-in price after."""
         for until, sell in (('2030-01-01T00:00:00+01:00', 0.30), ('2026-01-01T00:00:00+01:00', 0.06 - 0.01)):

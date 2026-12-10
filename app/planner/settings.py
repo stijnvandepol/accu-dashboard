@@ -78,6 +78,9 @@ PROFILE_NUMBERS: dict[str, tuple[float, float, str]] = {
     'price_markup': (0, 0.2, 'Day-ahead: inkoopopslag per kWh incl. btw (EUR)'),
     'price_energy_tax': (0, 0.3, 'Day-ahead: energiebelasting per kWh incl. btw (EUR; 0,11 in 2026)'),
     'fixed_price': (0.01, 1, 'Vast tarief: prijs per kWh, alles inbegrepen (EUR)'),
+    'fixed_price_night': (0, 1, 'Vast tarief: nachttarief per kWh (EUR, 0 = hetzelfde als overdag)'),
+    'night_start_hour': (0, 23, 'Nachttarief begint om (uur)'),
+    'night_end_hour': (0, 23, 'Nachttarief eindigt om (uur); het weekend geldt ook als nacht'),
     'fixed_feed_in': (0, 1, 'Vast tarief: vergoeding per teruggeleverde kWh na salderen (EUR)'),
 }
 PROFILE_FLAGS: dict[str, str] = {

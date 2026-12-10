@@ -20,7 +20,18 @@ from typing import Any, Protocol
 
 from .config import PlannerConfig
 from .core import QuarterPrice
-from .timeutil import DAY_MS, HOUR_MS, QUARTER_MS, format_minute, get_tz, local_day, local_hour, parse_iso, to_ms
+from .timeutil import (
+    DAY_MS,
+    HOUR_MS,
+    QUARTER_MS,
+    format_minute,
+    get_tz,
+    is_weekend,
+    local_day,
+    local_hour,
+    parse_iso,
+    to_ms,
+)
 
 log = logging.getLogger(__name__)
 
@@ -144,6 +155,15 @@ def _local_midnight(day: str, tz: tzinfo) -> int:
     return to_ms(datetime.strptime(day, '%Y-%m-%d').replace(tzinfo=tz))
 
 
+def _fixed_price_at(t: int, cfg: PlannerConfig, tz: tzinfo) -> float:
+    """The fixed price of the quarter starting at t: the night price in the night hours and all weekend, when set."""
+    if cfg.fixed_price_night <= 0:
+        return cfg.fixed_price
+    hour, start, end = local_hour(t, tz), cfg.night_start_hour, cfg.night_end_hour
+    night = (start <= hour or hour < end) if start > end else (start <= hour < end)
+    return cfg.fixed_price_night if night or is_weekend(t, tz) else cfg.fixed_price
+
+
 def _fixed_days(now_ms: int, cfg: PlannerConfig) -> dict[str, list[dict]]:
     """A fixed tariff needs no source: the same price for every quarter, far enough ahead for the horizon."""
     tz = get_tz(cfg.timezone)
@@ -152,7 +172,7 @@ def _fixed_days(now_ms: int, cfg: PlannerConfig) -> dict[str, list[dict]]:
     end = _local_midnight(local_day(now_ms + FIXED_DAYS_AHEAD * DAY_MS, tz), tz)
     for t in range(start, end, QUARTER_MS):
         days.setdefault(local_day(t, tz), []).append(
-            {'from': format_minute(t) + ':00Z', 'marketPrice': cfg.fixed_price, 'feedIn': cfg.fixed_feed_in}
+            {'from': format_minute(t) + ':00Z', 'marketPrice': _fixed_price_at(t, cfg, tz), 'feedIn': cfg.fixed_feed_in}
         )
     return days
 
