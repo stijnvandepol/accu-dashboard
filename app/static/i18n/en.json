@@ -344,5 +344,10 @@
   "start.rol.geen": "do not use",
   "start.rol.meter": "meter (P1)",
   "start.rol.zon": "solar panels",
-  "start.rol.accu": "battery"
+  "start.rol.accu": "battery",
+  "inst.lev_kop": "Supplier (dynamic contract)",
+  "inst.lev_aria": "Supplier",
+  "inst.lev_zet": "Use this markup",
+  "inst.lev_noot": "Sets the price source to day-ahead via EnergyZero and takes this supplier's purchase fee (checked {datum}, incl. VAT). Tariffs change: check with your supplier. Choose Frank Energie as the price source; for Tibber enter the markup yourself.",
+  "inst.lev_gezet": "Supplier applied"
 }
