@@ -6,6 +6,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Day/night tariff next to the fixed tariff: `fixed_price_night` (0 = one price all day), `night_start_hour` and
+  `night_end_hour` in the profile; the weekend counts as night. The plan and the dashboard use the right price per
+  quarter. Prices per supplier (presets) are not in yet: they need verified numbers.
 - Profile field `pv_kwp` (installed solar power, 0 = unknown). When set it replaces the fixed start value of the
   solar factor (kWp x 0.8); the planner keeps learning the real yield as before. One value for the whole installation,
   with the one roof direction of the profile: separate roof groups with their own direction are not supported yet.

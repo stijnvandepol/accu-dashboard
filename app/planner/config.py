@@ -82,6 +82,9 @@ class PlannerConfig:
     price_energy_tax: float = 0.11  # energy tax incl. VAT, idem; fill in the rate of the year
     fixed_price: float = 0.27  # EUR/kWh all-in, for the fixed tariff
     fixed_feed_in: float = 0.05  # EUR/kWh for export after net metering ends, for the fixed tariff
+    fixed_price_night: float = 0  # EUR/kWh at night for a day/night tariff, 0 = one price all day
+    night_start_hour: int = 23  # local hour the night tariff starts ...
+    night_end_hour: int = 7  # ... and ends; the weekend counts as night as well
     net_metering_until: str = '2027-01-01T00:00:00+01:00'
     allow_selling: bool = False
     # False: the plan never charges from the grid on purpose; it only stores solar surplus and chooses when
