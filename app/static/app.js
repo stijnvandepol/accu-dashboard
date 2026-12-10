@@ -553,6 +553,16 @@
     return LADERS[h === 'model' ? 'status' : h] ? (h === 'model' ? 'status' : h) : 'nu';
   };
   window.addEventListener('hashchange', () => { const h = uitAdres(); if (h !== actief || h === 'dag') toon(h); });
-  toon(uitAdres());
+  // a fresh installation (no profile saved, script never seen) opens on the setup, others on the address or Nu
+  async function eersteTab() {
+    if (location.hash) return uitAdres();
+    try {
+      const lijst = (await haal('/api/status')).controles || [];
+      const s = id => (lijst.find(c => c.id === id) || {}).staat;
+      if (s('profiel') !== 'ok' && s('script') !== 'ok') return 'start';
+    } catch (e) { /* fall through to the default tab */ }
+    return uitAdres();
+  }
+  eersteTab().then(toon);
   setInterval(() => { if (!document.hidden && actief !== 'instellingen') toon(actief); }, 60000);
 })();

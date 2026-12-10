@@ -6,6 +6,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- A fresh installation (no profile saved, script never seen) opens on the tab *Start*. In step 2 you pick an example
+  profile and the number of batteries right there; the rest stays in *Instellingen*.
+
+### Changed
 - `docker-compose.yml` passes `DASHBOARD_URL` on; `.env.example` explains the generated token and `DASHBOARD_URL`.
 
 ## [1.0.0] - 2026-12-10
