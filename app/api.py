@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -346,3 +347,33 @@ def api_model():
     return {'config': config, 'profiel': profiel, 'model': model,
             'wijzigingen': (week or {}).get('wijzigingen'), 'waarom': (week or {}).get('waarom'),
             'opslag': {'kwartieren': n[0], 'van': n[1], 'tot': n[2]}}
+
+
+# ---------------------------------------------------------------------
+# Homey link: address, token and the ready-made script
+# ---------------------------------------------------------------------
+_URL_OK = re.compile(r'^https?://[A-Za-z0-9._:\-\[\]]+(/[A-Za-z0-9._~/\-]*)?$')
+
+
+def container_url(host=None):
+    """The address Homey should use: DASHBOARD_URL, else the address the browser used."""
+    url = conf.PUBLIC_URL or (f'http://{host}' if host else '')
+    return url if _URL_OK.match(url) else ''
+
+
+def api_koppeling(host=None):
+    return {'url': container_url(host), 'token': conf.TOKEN, 'token_uit_omgeving': conf.TOKEN_FROM_ENV}
+
+
+def homey_script(host=None):
+    """homey/Accu-Uitvoerder.js with CONTAINER_URL and CONTAINER_TOKEN filled in; everything else stays as shipped."""
+    with open(conf.SCRIPT_PATH, encoding='utf-8') as f:
+        tekst = f.read()
+    url, token = container_url(host), conf.TOKEN
+    tekst, n1 = re.subn(r"^const CONTAINER_URL = '[^']*';", lambda _m: f"const CONTAINER_URL = '{url}';",
+                        tekst, count=1, flags=re.M)
+    tekst, n2 = re.subn(r"^const CONTAINER_TOKEN = '[^']*';", lambda _m: f"const CONTAINER_TOKEN = '{token}';",
+                        tekst, count=1, flags=re.M)
+    if n1 != 1 or n2 != 1:
+        raise RuntimeError('Accu-Uitvoerder.js heeft de regels CONTAINER_URL en CONTAINER_TOKEN niet meer')
+    return tekst.encode('utf-8')

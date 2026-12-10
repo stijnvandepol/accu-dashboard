@@ -9,7 +9,19 @@ from planner.timeutil import get_tz
 # ---------------------------------------------------------------------
 # Instellingen
 # ---------------------------------------------------------------------
-TOKEN = os.environ.get('DASHBOARD_TOKEN', '')
+TOKEN = os.environ.get('DASHBOARD_TOKEN', '')   # empty: generated at the first start and kept in the database
+
+TOKEN_FROM_ENV = bool(TOKEN)
+
+# the address Homey uses to reach the container; empty = taken from the address the browser used
+PUBLIC_URL = os.environ.get('DASHBOARD_URL', '').rstrip('/')
+
+# the Homey script that the container hands out, with URL and token filled in
+_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+SCRIPT_PATH = next(
+    (p for p in (os.path.join(_APP_DIR, 'Accu-Uitvoerder.js'),
+                 os.path.join(_APP_DIR, '..', 'homey', 'Accu-Uitvoerder.js')) if os.path.isfile(p)),
+    os.path.join(_APP_DIR, 'Accu-Uitvoerder.js'))
 
 # wachtwoord voor het dashboard (de browser vraagt erom); leeg = iedereen op het netwerk kan meekijken
 WACHTWOORD = os.environ.get('DASHBOARD_WACHTWOORD', '')

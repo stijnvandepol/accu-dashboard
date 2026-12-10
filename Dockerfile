@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir tzdata==2025.2 && mkdir /data
 
 WORKDIR /app
 COPY app/ /app/
+COPY homey/Accu-Uitvoerder.js /app/Accu-Uitvoerder.js
 
 ENV DASHBOARD_DB=/data/accu.db \
     DASHBOARD_PORT=8080 \

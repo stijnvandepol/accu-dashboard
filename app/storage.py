@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import os
+import secrets
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -124,6 +125,21 @@ def init_db():
             fn(con)
             con.execute(f'PRAGMA user_version = {v}')
         log.info('database naar schema %s gebracht', v)
+    ensure_token()
+
+
+def ensure_token():
+    """Makes sure conf.TOKEN is set: the environment wins, else the token kept in the database, else a new one."""
+    if conf.TOKEN_FROM_ENV:
+        return conf.TOKEN
+    with db() as con:
+        token = kv_lees(con, 'token')[0]
+        if not isinstance(token, str) or len(token) < 20:
+            token = secrets.token_urlsafe(24)
+            kv_zet(con, 'token', token)
+            log.info('nieuw token voor de Homey-koppeling gemaakt; het staat in de wizard van het dashboard')
+    conf.TOKEN = token
+    return token
 
 
 def kv_zet(con, k, v):

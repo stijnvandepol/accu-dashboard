@@ -154,6 +154,15 @@ const tests = {
     assert.ok(r.summary.includes('PROEF') && r.summary.includes('accu-1 VASTHOUDEN (te koud'));
     assert.strictEqual(r.request.url, 'http://container/api/v1/stap');
   },
+  async 'the container can ask for a trial run with sturen: false, a missing field changes nothing'() {
+    const off = await runLink({ devices: devices(), fetch: ok({ ...normal, sturen: false }), nowMs: NOW });
+    assert.deepStrictEqual(off.cards, []);
+    assert.deepStrictEqual(Object.keys(off.store), ['uitvoerder_cache']);   // the plan is kept, nothing is commanded or set
+    assert.ok(off.summary.includes('PROEF') && off.summary.includes('niet sturen'));
+    const on = await runLink({ devices: devices(), fetch: ok({ ...normal, sturen: true }), nowMs: NOW });
+    assert.ok(cardsOf(on).length > 0 && on.summary.includes('LIVE'));
+    assert.ok(cardsOf(await runLink({ devices: devices(), fetch: ok(normal), nowMs: NOW })).length > 0);
+  },
   async 'the script in the repo is a trial without a container'() {
     const source = require('fs').readFileSync(require('path').join(__dirname, '../../homey/Accu-Uitvoerder.js'), 'utf8');
     assert.ok(source.includes('const LIVE = false;') && source.includes("const CONTAINER_URL = '';"));
