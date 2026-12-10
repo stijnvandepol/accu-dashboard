@@ -243,14 +243,16 @@ def _storage_packet(
         'afn': meter.get('afname_kwh'),
         'ter': meter.get('teruglevering_kwh'),
     }
-    for column, name in enumerate(cfg.log_batteries, start=1):  # the history table has two battery columns
-        b = by_name.get(name) or {}
-        reading |= {
-            f'soc{column}': b.get('soc'),
-            f'w{column}': b.get('w'),
-            f'in{column}': b.get('geladen_kwh'),
-            f'uit{column}': b.get('ontladen_kwh'),
+    reading['accus'] = {  # one entry per battery that was measured; the dashboard stores them per battery
+        name: {
+            'soc': b.get('soc'),
+            'w': b.get('w'),
+            'kwh_in': b.get('geladen_kwh'),
+            'kwh_out': b.get('ontladen_kwh'),
         }
+        for name in cfg.log_batteries
+        if (b := by_name.get(name))
+    }
     temperatures = [t for b in by_name.values() if (t := _number(b.get('temp'))) is not None]
     reading['temp'] = min(temperatures) if temperatures else None
     minimum = {b.name: b.min_pct for b in cfg.batteries}
@@ -324,7 +326,7 @@ def step(
         cfg = load_config(con, kv_read, kv_write, latitude, longitude)
         cfg = cfg.with_overrides(kv_read(con, 'config')[0])  # settings last tuned by the weekly review
         state = read_state(con, kv_read, now)
-        history, solar_log = _history(con, quarter)
+        history, solar_log = _history(con, quarter, cfg.log_batteries)
         kv_write(con, 'control_pending', False)  # this answer carries the current strategy and override
         if measured_now:
             kv_write(con, 'last_measurement', {'t': now, 'meting': measurement})

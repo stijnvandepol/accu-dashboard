@@ -134,7 +134,7 @@
     const recent = (d.recent || []).filter(r => tijdVan(r.t) < T[0]);
     const TR = recent.map(r => tijdVan(r.t)).concat(T);
     const gemeten = recent.map(r => {
-      const w = [r.soc1, r.soc2].filter(v => v != null);
+      const w = Object.values(r.accus || {}).map(a => a.soc).filter(v => v != null);
       return w.length ? w.reduce((a, b) => a + b, 0) / w.length : null;
     }).concat(T.map(() => null));
     const gepland = recent.map(() => null).concat(S.map(s => s[3]));
@@ -207,8 +207,10 @@
     G.lijn($('g-dag-soc'), {
       titel: 'Accu-inhoud', tijden: T, groep: 'dag', nu, fmt: pct, yMin: 0, yMax: 100, hoogte: 190,
       series: [
-        { naam: 'Venus1', kleur: 'var(--s1)', waarden: T.map(t => m(t, 'soc1')) },
-        { naam: 'Venus2', kleur: 'var(--s2)', waarden: T.map(t => m(t, 'soc2')) },
+        ...(d.accu_namen || []).map((naam, i) => ({
+          naam, kleur: 'var(--s' + (i % 2 + 1) + ')',
+          waarden: T.map(t => { const a = m(t, 'accus'); return a && a[naam] ? a[naam].soc : null; }),
+        })),
         { naam: 'gepland (samen)', kleur: 'var(--neutraal)', waarden: T.map(t => v(t, 'soc')) },
       ],
     });

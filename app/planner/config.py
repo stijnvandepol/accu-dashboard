@@ -55,7 +55,7 @@ DAY_FACTOR_LIMITS = (0.6, 1.6)
 class PlannerConfig:
     # Same order as the reference script, so ties are decided the same way.
     batteries: tuple[BatteryConfig, ...] = (BatteryConfig('accu-2', 12), BatteryConfig('accu-1', 30))
-    log_batteries: tuple[str, str] = ('accu-1', 'accu-2')  # battery per column group of the history rows
+    log_batteries: tuple[str, ...] = ('accu-1', 'accu-2')  # battery per group of columns in a history row
     # other names a source may use for a battery (lower case) -> its logical name
     battery_aliases: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BATTERY_ALIASES))
     hardware_min_pct: float = 12  # a higher min_pct is a reserve, also kept in AUTO

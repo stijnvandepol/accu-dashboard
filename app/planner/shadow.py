@@ -80,32 +80,26 @@ def load_config(
     return replace(from_dict(stored), latitude=latitude, longitude=longitude)
 
 
-def _history(con: sqlite3.Connection, before: str) -> tuple[list[list], list[list]]:
-    """History as the reference script sees it: finished quarters only."""
+def _history(con: sqlite3.Connection, before: str, batteries: tuple[str, ...]) -> tuple[list[list], list[list]]:
+    """History as the reference script sees it: finished quarters only. Per quarter the grid counters, then four
+    columns for each battery of `batteries` (soc %, W, charged kWh, discharged kWh), None where nothing was kept."""
     rows = con.execute(
         'SELECT * FROM (SELECT * FROM kwartier WHERE t < ? ORDER BY t DESC LIMIT ?) ORDER BY t', (before, HISTORY_ROWS)
     ).fetchall()
-    history = [
-        [
-            r['t'],
-            r['prijs'],
-            r['net_w'],
-            r['afn'],
-            r['ter'],
-            r['soc1'],
-            r['w1'],
-            r['in1'],
-            r['uit1'],
-            r['soc2'],
-            r['w2'],
-            r['in2'],
-            r['uit2'],
-        ]
-        for r in rows
-    ]
-    solar = []
+    readings: dict[tuple[str, str], sqlite3.Row] = {}
+    if rows:
+        for r in con.execute('SELECT * FROM battery_reading WHERE t >= ? AND t < ?', (rows[0]['t'], before)):
+            readings[(r['t'], r['name'])] = r
+    history, solar = [], []
     for r in rows:
-        socs = [x for x in (r['soc1'], r['soc2']) if x is not None]
+        row = [r['t'], r['prijs'], r['net_w'], r['afn'], r['ter']]
+        socs = []
+        for name in batteries:
+            b = readings.get((r['t'], name))
+            row += [b['soc'], b['w'], b['kwh_in'], b['kwh_out']] if b else [None] * 4
+            if b and b['soc'] is not None:
+                socs.append(b['soc'])
+        history.append(row)
         solar.append([r['t'], r['net_w'], r['pv_w'], sum(socs) / len(socs) if socs else None])
     return history, solar
 
@@ -174,7 +168,7 @@ def run(packet: dict, connect: Connect, kv_read: KvRead, kv_write: KvWrite, lati
     try:
         with connect() as con:
             cfg = load_config(con, kv_read, kv_write, latitude, longitude)
-            history, solar_log = _history(con, quarter)
+            history, solar_log = _history(con, quarter, cfg.log_batteries)
         # fetching prices and weather can take seconds: no transaction stays open meanwhile
         cache = DbCache(connect, kv_read, kv_write)
         result = make_plan(input_from_packet(packet, cfg, history, solar_log, cache))

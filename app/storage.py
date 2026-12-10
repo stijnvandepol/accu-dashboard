@@ -14,8 +14,9 @@ from planner import shadow
 
 log = logging.getLogger('laadplanner')
 
-KWARTIER_VELDEN = ['prijs', 'net_w', 'pv_w', 'soc1', 'soc2', 'w1', 'w2',
-                   'afn', 'ter', 'in1', 'uit1', 'in2', 'uit2', 'actie', 'temp']
+# the columns soc1 .. uit2 of release 0.7.0 are no longer written: the batteries have their own table (battery_reading)
+KWARTIER_VELDEN = ['prijs', 'net_w', 'pv_w', 'afn', 'ter', 'actie', 'temp']
+BATTERY_VELDEN = ['soc', 'w', 'kwh_in', 'kwh_out']   # per battery per quarter
 
 # ---------------------------------------------------------------------
 # Database
@@ -54,7 +55,27 @@ SCHEMA = """
 # Schema changes after the first release, in order: (version, function(connection)).
 # Version 1 is the schema of release 0.7.0 (SCHEMA above); an existing database is only stamped with it.
 # A change is never edited afterwards: add a new version. The version lives in PRAGMA user_version.
-MIGRATIONS = []
+def _migrate_battery_readings(con):
+    """2: the readings of the batteries move from fixed columns (two batteries) to a table with a row per battery.
+    The columns of the first battery belong to the first name in the profile's log_batteries, the second to the second
+    (accu-1 and accu-2 by default). The old columns stay where they are, unused."""
+    con.execute(
+        'CREATE TABLE IF NOT EXISTS battery_reading ('
+        't TEXT, name TEXT, soc REAL, w REAL, kwh_in REAL, kwh_out REAL, PRIMARY KEY (t, name))'
+    )
+    stored = con.execute("SELECT v FROM kv WHERE k = 'planner_config'").fetchone()
+    names = [n for n in (json.loads(stored[0]).get('log_batteries') or [] if stored else []) if n]
+    names = names[:2] or ['accu-1', 'accu-2']
+    for index, name in enumerate(names, start=1):
+        con.execute(
+            f'INSERT OR IGNORE INTO battery_reading (t, name, soc, w, kwh_in, kwh_out) '
+            f'SELECT t, ?, soc{index}, w{index}, in{index}, uit{index} FROM kwartier '
+            f'WHERE soc{index} IS NOT NULL OR w{index} IS NOT NULL OR in{index} IS NOT NULL OR uit{index} IS NOT NULL',
+            (name,),
+        )
+
+
+MIGRATIONS = [(2, _migrate_battery_readings)]
 
 
 def schema_version():
@@ -112,6 +133,20 @@ def kv_zet(con, k, v):
 def kv_lees(con, k, standaard=None):
     r = con.execute('SELECT v, t FROM kv WHERE k = ?', (k,)).fetchone()
     return (json.loads(r['v']), r['t']) if r else (standaard, None)
+
+def battery_upsert(con, t, name, waarden):
+    """Voegt de meting van een accu in een kwartier toe of vult die aan. Lege velden overschrijven niets."""
+    velden = [v for v in BATTERY_VELDEN if waarden.get(v) is not None]
+    if not velden:
+        return
+    kolommen = ', '.join(['t', 'name'] + velden)
+    vraag = ', '.join(['?'] * (len(velden) + 2))
+    bijwerken = ', '.join(f'{v} = excluded.{v}' for v in velden)
+    con.execute(
+        f'INSERT INTO battery_reading ({kolommen}) VALUES ({vraag}) ON CONFLICT(t, name) DO UPDATE SET {bijwerken}',
+        [t, name] + [waarden[v] for v in velden],
+    )
+
 
 def kwartier_upsert(con, t, waarden):
     """Voegt een kwartier toe of vult een bestaand kwartier aan. Lege velden overschrijven niets."""

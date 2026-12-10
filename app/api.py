@@ -9,16 +9,35 @@ from datetime import datetime, timedelta, timezone
 import conf
 from ingest import capaciteit, eigen_accus, sturing_staat, weekcontrole
 from planner import __version__, control, settings, shadow, sources
-from storage import _lock, dag_grenzen, db, kv_lees, kv_zet, lokale_dag, minuten_geleden
+from storage import BATTERY_VELDEN, _lock, dag_grenzen, db, kv_lees, kv_zet, lokale_dag, minuten_geleden
 
 log = logging.getLogger('laadplanner')
 
 # ---------------------------------------------------------------------
 # Werkelijk verbruik per kwartier
 # ---------------------------------------------------------------------
-def met_verbruik(rijen):
+OUDE_KOLOMMEN = ['soc1', 'soc2', 'w1', 'w2', 'in1', 'uit1', 'in2', 'uit2']   # release 0.7.0, niet meer in gebruik
+
+
+def kwartieren(con, van, tot=None):
+    """De kwartieren vanaf `van` (en tot en met `tot`), elk met `accus`: {naam: {soc, w, kwh_in, kwh_out}}."""
+    grens = ' AND t <= ?' if tot else ''
+    argumenten = (van, tot) if tot else (van,)
+    vraag = f'SELECT * FROM kwartier WHERE t >= ?{grens} ORDER BY t'
+    rijen = [dict(r) for r in con.execute(vraag, argumenten)]
+    per_accu = {}
+    for r in con.execute(f'SELECT * FROM battery_reading WHERE t >= ?{grens}', argumenten):
+        per_accu.setdefault(r['t'], {})[r['name']] = {k: r[k] for k in BATTERY_VELDEN}
+    for r in rijen:
+        for oud in OUDE_KOLOMMEN:
+            r.pop(oud, None)
+        r['accus'] = per_accu.get(r['t'], {})
+    return rijen
+
+
+def met_verbruik(rijen, namen):
     """Rekent per kwartier het werkelijke huisverbruik en de kosten uit, uit het verschil in tellerstanden.
-    verbruik = van het net - naar het net + uit de accu's - in de accu's + opwek."""
+    verbruik = van het net - naar het net + uit de accu's - in de accu's + opwek. `namen`: de accu's van het huis."""
     uit = []
     vorige = None
     for r in rijen:
@@ -28,12 +47,16 @@ def met_verbruik(rijen):
         if vorige and vorige['afn'] is not None and d['afn'] is not None:
             dt = (datetime.fromisoformat(d['t']) - datetime.fromisoformat(vorige['t'])).total_seconds()
             if 840 <= dt <= 960:
-                tellers = ['afn', 'ter', 'in1', 'uit1', 'in2', 'uit2']
-                if all(vorige[k] is not None and d[k] is not None for k in tellers):
+                tellers = [(a, k) for a in namen for k in ('kwh_in', 'kwh_out')]
+                def teller(rij, a, k):
+                    return rij['accus'].get(a, {}).get(k)
+
+                if (all(vorige[k] is not None and d[k] is not None for k in ('afn', 'ter'))
+                        and all(teller(vorige, a, k) is not None and teller(d, a, k) is not None for a, k in tellers)):
                     da = d['afn'] - vorige['afn']
                     dter = d['ter'] - vorige['ter']
-                    accu = ((d['uit1'] - vorige['uit1']) + (d['uit2'] - vorige['uit2'])
-                            - (d['in1'] - vorige['in1']) - (d['in2'] - vorige['in2']))
+                    accu = sum((d['accus'][a]['kwh_out'] - vorige['accus'][a]['kwh_out'])
+                               - (d['accus'][a]['kwh_in'] - vorige['accus'][a]['kwh_in']) for a in namen)
                     pv = (vorige['pv_w'] or 0) / 1000 * 0.25
                     v = da - dter + accu + pv
                     if 0 <= da < 5 and 0 <= dter < 5 and -0.2 <= v < 5:
@@ -82,7 +105,7 @@ def api_nu():
         van, _tot = dag_grenzen(vandaag)
         # de laatste 12 uur aan metingen, voor de grafiek naast het plan
         sinds = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime('%Y-%m-%dT%H:%M')
-        rijen = met_verbruik(con.execute('SELECT * FROM kwartier WHERE t >= ? ORDER BY t', (sinds,)).fetchall())
+        rijen = met_verbruik(kwartieren(con, sinds), [b.name for b in cfg.batteries])
     if isinstance(status, dict):   # ook een status die bewaard is voor de namen gelijkgetrokken werden
         status = {**status, 'accus': eigen_accus(status, cfg)}
     model = {**model, 'cap_kwh': capaciteit(cfg)} if isinstance(model, dict) else model
@@ -121,7 +144,8 @@ def api_dag(dag):
         raise control.BadRequest('geen geldige datum (JJJJ-MM-DD)') from None
     van, tot = dag_grenzen(dag)
     with db() as con:
-        rijen = con.execute('SELECT * FROM kwartier WHERE t >= ? AND t <= ? ORDER BY t', (van, tot)).fetchall()
+        cfg = settings.read_profile(con, kv_lees)
+        rijen = kwartieren(con, van, tot)
         # voorspelling gemaakt op deze dag; anders die van de dag ervoor
         vorige_dag = (datetime.strptime(dag, '%Y-%m-%d') - timedelta(days=1)).strftime('%Y-%m-%d')
         bron = None
@@ -134,10 +158,11 @@ def api_dag(dag):
         score, _ = kv_lees(con, 'score', {})
         dagen = [r[0] for r in con.execute(
             "SELECT DISTINCT substr(t, 1, 10) FROM kwartier ORDER BY 1").fetchall()]
-    metingen = [r for r in met_verbruik(rijen) if r['t'] < tot]
+    namen = [b.name for b in cfg.batteries]
+    metingen = [r for r in met_verbruik(rijen, namen) if r['t'] < tot]
     voorspelling = [dict(r) for r in vsp] if bron else []
-    return {'dag': dag, 'van': van, 'tot': tot, 'metingen': metingen, 'leeg': not metingen and not voorspelling,
-            'voorspelling': voorspelling, 'voorspelling_van': bron,
+    return {'dag': dag, 'van': van, 'tot': tot, 'accu_namen': namen, 'metingen': metingen,
+            'leeg': not metingen and not voorspelling, 'voorspelling': voorspelling, 'voorspelling_van': bron,
             'vergelijking': vergelijking(metingen, voorspelling),
             'score': (score or {}).get(dag), 'eerste_dag': dagen[0] if dagen else None}
 

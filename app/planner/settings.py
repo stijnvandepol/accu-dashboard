@@ -57,7 +57,7 @@ def write_config(
 # ---------------------------------------------------------------------------
 PROFILE_KEY = 'planner_config'
 EXPORT_FORMAT = 1
-MAX_BATTERIES = 2  # the history keeps two battery columns
+MAX_BATTERIES = 8
 NAME = re.compile(r'^[a-z0-9][a-z0-9-]{0,29}$')
 
 
@@ -169,12 +169,7 @@ def checked_profile(current: PlannerConfig, changes: dict[str, Any]) -> PlannerC
     if 'batteries' in changes:
         batteries = _checked_batteries(changes['batteries'])
         values['batteries'] = batteries
-        # a battery keeps its history column; a new one takes the free column
-        names = [b.name for b in batteries]
-        columns = [n if n in names else '' for n in (*current.log_batteries, '', '')[:2]]
-        for name in sorted(n for n in names if n not in columns):
-            columns[columns.index('')] = name
-        values['log_batteries'] = tuple(columns)
+        values['log_batteries'] = tuple(b.name for b in batteries)  # the order of the columns of a history row
     profile = replace(current, **values)
     if 'battery_aliases' in changes:
         profile = replace(profile, battery_aliases=_checked_aliases(changes['battery_aliases'], profile.batteries))
