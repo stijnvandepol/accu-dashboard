@@ -121,6 +121,21 @@ def _checked_batteries(values: Any) -> tuple[BatteryConfig, ...]:
     return tuple(batteries)
 
 
+def _checked_aliases(values: Any, batteries: tuple[BatteryConfig, ...]) -> dict[str, str]:
+    """Names a source may use for a battery: {'venus1': 'accu-1'}. Each must point at a battery of the profile."""
+    if not isinstance(values, dict):
+        raise Invalid('Andere accunamen: geen object')
+    names = {b.name for b in batteries}
+    aliases = {}
+    for alias, target in values.items():
+        if not isinstance(alias, str) or not alias.strip() or not isinstance(target, str) or target not in names:
+            raise Invalid(
+                f'Andere accunamen: "{alias}" moet naar een accu uit de lijst verwijzen ({", ".join(sorted(names))})'
+            )
+        aliases[alias.strip().lower()] = target
+    return aliases
+
+
 def checked_profile(current: PlannerConfig, changes: dict[str, Any]) -> PlannerConfig:
     """The profile with the changes applied. Raises Invalid; fields that are not editable are ignored."""
     values: dict[str, Any] = {}
@@ -161,6 +176,11 @@ def checked_profile(current: PlannerConfig, changes: dict[str, Any]) -> PlannerC
             columns[columns.index('')] = name
         values['log_batteries'] = tuple(columns)
     profile = replace(current, **values)
+    if 'battery_aliases' in changes:
+        profile = replace(profile, battery_aliases=_checked_aliases(changes['battery_aliases'], profile.batteries))
+    else:  # an alias of a battery that is gone no longer counts
+        names = {b.name for b in profile.batteries}
+        profile = replace(profile, battery_aliases={a: t for a, t in profile.battery_aliases.items() if t in names})
     for b in profile.batteries:
         if b.min_pct >= profile.soc_max_pct:
             raise Invalid(f'{b.name}: de reserve moet onder "laden tot" liggen')
@@ -210,7 +230,15 @@ def checked_tunables(values: Any) -> dict[str, float]:
 # ---------------------------------------------------------------------------
 def _profile_export(profile: PlannerConfig) -> dict[str, Any]:
     """The editable part of the profile: what the settings screen shows and an export holds."""
-    editable = ('timezone', 'net_metering_until', 'batteries', *PROFILE_NUMBERS, *PROFILE_FLAGS, *PROFILE_CHOICES)
+    editable = (
+        'timezone',
+        'net_metering_until',
+        'batteries',
+        'battery_aliases',
+        *PROFILE_NUMBERS,
+        *PROFILE_FLAGS,
+        *PROFILE_CHOICES,
+    )
     data = to_dict(profile)
     return {key: data[key] for key in editable}
 

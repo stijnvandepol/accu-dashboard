@@ -1,0 +1,210 @@
+"""What the dashboard shows: battery names and capacity, stale errors, the day view and the night filter."""
+
+import http.client
+import json
+import os
+import tempfile
+import threading
+import unittest
+from datetime import UTC, datetime, timedelta
+from http.server import ThreadingHTTPServer
+
+os.environ.setdefault('DASHBOARD_DB', os.path.join(tempfile.mkdtemp(), 'test.db'))
+os.environ.setdefault('DASHBOARD_TOKEN', 'test')
+os.environ.setdefault('DASHBOARD_SCHADUW', '0')
+import server  # noqa: E402
+from planner import settings  # noqa: E402
+
+DAY = '2026-12-08'
+
+
+def legacy_packet(now: datetime) -> dict:
+    """What the old Homey script (Laadplanner.js) sent before it used the logical names."""
+    return {
+        'status': {
+            't': now.isoformat(),
+            'accus': [{'naam': 'Venus2', 'soc': 60}, {'naam': 'Venus1', 'soc': 40}],
+            'pv_w': 0,
+        },
+        'model': {'cap_kwh': 5.12},
+    }
+
+
+def link_packet(now: datetime) -> dict:
+    """What the container stores after a step of Accu-Uitvoerder (logical names)."""
+    return {
+        'status': {'t': now.isoformat(), 'accus': [{'naam': 'accu-1', 'soc': 41}, {'naam': 'accu-2', 'soc': 62}]},
+        'model': {'cap_kwh': 10.24},
+    }
+
+
+class DashboardData(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        server.init_db()
+        cls.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def setUp(self):
+        with server.db() as con:
+            con.execute("DELETE FROM kv WHERE k IN ('planner_config', 'status', 'model', 'fout', 'laatste_ontvangst')")
+            con.execute('DELETE FROM kwartier')
+            con.execute('DELETE FROM voorspelling')
+
+    def get(self, path):
+        con = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=5)
+        try:
+            con.request('GET', path)
+            answer = con.getresponse()
+            return answer.status, json.loads(answer.read())
+        finally:
+            con.close()
+
+    # --- 1. battery names and capacity -------------------------------------------------------------
+    def test_both_sources_one_after_the_other_give_two_batteries(self):
+        now = datetime.now(UTC)
+        for packet in (legacy_packet(now), link_packet(now), legacy_packet(now)):
+            server.verwerk(packet)
+            nu = server.api_nu()
+            self.assertEqual(sorted(a['naam'] for a in nu['status']['accus']), ['accu-1', 'accu-2'])
+            self.assertEqual(sum(nu['capaciteiten'].values()), 10.24)
+            self.assertEqual(nu['model']['cap_kwh'], 10.24)
+
+    def test_legacy_names_are_mapped_and_unknown_ones_ignored(self):
+        packet = legacy_packet(datetime.now(UTC))
+        packet['status']['accus'] += [{'naam': 'Venus3', 'soc': 10}, {'naam': 'Venus1', 'soc': 99}]
+        server.verwerk(packet)
+        accus = {a['naam']: a['soc'] for a in server.api_nu()['status']['accus']}
+        self.assertEqual(accus, {'accu-2': 60, 'accu-1': 99})  # one entry per battery, the last one counts
+
+    def test_capacity_comes_from_the_profile_not_from_the_packet(self):
+        packet = link_packet(datetime.now(UTC))
+        packet['model']['cap_kwh'] = 99
+        server.verwerk(packet)
+        with server.db() as con:
+            profile = settings.read_profile(con, server.kv_lees)
+            settings.write_profile(
+                con,
+                server.kv_lees,
+                server.kv_zet,
+                {'batteries': [{'name': 'accu-1', 'min_pct': 20, 'capacity_kwh': 8, 'max_w': 3000}]},
+                'handmatig',
+                None,
+                0,
+            )
+        self.assertEqual(len(profile.batteries), 2)
+        nu = server.api_nu()
+        self.assertEqual(nu['model']['cap_kwh'], 8)
+        self.assertEqual([a['naam'] for a in nu['status']['accus']], ['accu-1'])
+
+    def test_aliases_are_configurable_and_checked(self):
+        with server.db() as con:
+            current = settings.read_profile(con, server.kv_lees)
+            profile = settings.checked_profile(current, {'battery_aliases': {' Sessy-A ': 'accu-1'}})
+            self.assertEqual(profile.battery_aliases, {'sessy-a': 'accu-1'})
+            with self.assertRaises(settings.Invalid):
+                settings.checked_profile(current, {'battery_aliases': {'sessy-a': 'accu-9'}})
+            with self.assertRaises(settings.Invalid):
+                settings.checked_profile(current, {'battery_aliases': ['venus1']})
+
+    # --- 2. stale errors ---------------------------------------------------------------------------
+    def test_an_error_older_than_the_last_success_is_not_shown(self):
+        received = datetime(2026, 12, 9, 14, 35, tzinfo=UTC)
+        old = '2026-12-09T14:30:00.000Z dashboard niet bereikbaar'
+        self.assertIsNone(server.actuele_fout(old, received.isoformat()))
+
+    def test_an_error_of_the_same_run_is_shown(self):
+        received = datetime(2026, 12, 9, 14, 45, 12, tzinfo=UTC)
+        same_run = '2026-12-09T14:45:10.000Z Venus1 laadt niet terwijl dat wel de opdracht was'
+        self.assertEqual(server.actuele_fout(same_run, received.isoformat()), same_run)
+        newer = '2026-12-09T14:50:00.000Z iets nieuws'
+        self.assertEqual(server.actuele_fout(newer, received.isoformat()), newer)
+
+    def test_warnings_without_a_time_stay_and_empty_ones_go(self):
+        received = datetime(2026, 12, 9, 14, 35, tzinfo=UTC).isoformat()
+        self.assertEqual(server.actuele_fout('accu-1 laadt niet', received), 'accu-1 laadt niet')
+        self.assertIsNone(server.actuele_fout('', received))
+        self.assertIsNone(server.actuele_fout(None, received))
+
+    def test_api_nu_hides_the_stale_error(self):
+        now = datetime.now(UTC)
+        packet = legacy_packet(now) | {'fout': (now - timedelta(minutes=5)).isoformat() + ' oude fout'}
+        server.verwerk(packet)
+        self.assertIsNone(server.api_nu()['fout'])
+        server.verwerk(legacy_packet(now) | {'fout': (now + timedelta(minutes=5)).isoformat() + ' nieuwe fout'})
+        self.assertIn('nieuwe fout', server.api_nu()['fout'])
+
+    # --- 3. the day compared like for like -----------------------------------------------------------
+    def _day_with_partial_measurements(self):
+        van, _tot = server.dag_grenzen(DAY)
+        start = datetime.fromisoformat(van).replace(tzinfo=UTC)
+        with server.db() as con:
+            # 9 measured quarters; the consumption of the last one is not known yet. Per quarter 0.1 kWh from the
+            # grid plus 1000 W of solar in the previous one: 1400 W consumption
+            for i in range(9):
+                t = (start + timedelta(minutes=15 * i)).strftime('%Y-%m-%dT%H:%M')
+                con.execute(
+                    'INSERT INTO kwartier (t, pv_w, afn, ter, in1, uit1, in2, uit2) VALUES (?,?,?,?,?,?,?,?)',
+                    (t, 1000, 0.1 * i, 0, 0, 0, 0, 0),
+                )
+            for i in range(96):
+                t = (start + timedelta(minutes=15 * i)).strftime('%Y-%m-%dT%H:%M')
+                con.execute(
+                    'INSERT INTO voorspelling VALUES (?,?,?,?,?,?,?,?,?)', (DAY, t, 'AUTO', 0, 50, 0.2, 800, 500, 0)
+                )
+
+    def test_forecast_is_compared_over_the_measured_quarters_only(self):
+        self._day_with_partial_measurements()
+        vergelijking = server.api_dag(DAY)['vergelijking']
+        self.assertEqual(
+            vergelijking['verbruik'],
+            {'kwartieren': 8, 'werkelijk': 2.8, 'voorspeld': 1.6, 'afwijking_pct': -43, 'voorspeld_dag': 19.2},
+        )
+        self.assertEqual(
+            vergelijking['opwek'],
+            {'kwartieren': 9, 'werkelijk': 2.25, 'voorspeld': 1.12, 'afwijking_pct': -50, 'voorspeld_dag': 12.0},
+        )
+
+    def test_comparison_without_data_is_empty(self):
+        vergelijking = server.api_dag(DAY)['vergelijking']
+        self.assertEqual(vergelijking['verbruik']['werkelijk'], None)
+        self.assertEqual(vergelijking['opwek']['afwijking_pct'], None)
+
+    # --- 5. the day parameter ----------------------------------------------------------------------
+    def test_dag_parameter_selects_the_day(self):
+        self._day_with_partial_measurements()
+        for query in (f'dag={DAY}', f'd={DAY}'):
+            status, day = self.get(f'/api/dag?{query}')
+            self.assertEqual((status, day['dag'], day['leeg']), (200, DAY, False), query)
+            self.assertEqual(len(day['voorspelling']), 96)
+
+    def test_unknown_day_is_an_empty_day_not_another_one(self):
+        self._day_with_partial_measurements()
+        status, day = self.get('/api/dag?dag=2026-11-02')
+        self.assertEqual((status, day['dag'], day['leeg']), (200, '2026-11-02', True))
+        self.assertEqual((day['metingen'], day['voorspelling'], day['voorspelling_van']), ([], [], None))
+
+    def test_no_parameter_is_today_and_nonsense_is_an_error(self):
+        today = server.lokale_dag(datetime.now(UTC))
+        self.assertEqual(self.get('/api/dag')[1]['dag'], today)
+        for bad in ('morgen', '2026-13-45'):
+            status, answer = self.get(f'/api/dag?dag={bad}')
+            self.assertEqual(status, 400, bad)
+            self.assertIn('datum', answer['fout'])
+
+    # --- 4. solar readings at night ----------------------------------------------------------------
+    def test_night_readings_of_the_inverter_count_as_zero(self):
+        server.verwerk({'meting': {'t': '2026-12-08T01:00', 'pv_w': 2900}})
+        server.verwerk({'meting': {'t': '2026-12-08T11:00', 'pv_w': 1800}})
+        with server.db() as con:
+            rows = dict(con.execute('SELECT t, pv_w FROM kwartier').fetchall())
+        self.assertEqual(rows, {'2026-12-08T01:00': 0, '2026-12-08T11:00': 1800})
+
+
+if __name__ == '__main__':
+    unittest.main()

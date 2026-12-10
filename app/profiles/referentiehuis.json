@@ -21,6 +21,7 @@
         "controlled": true
       }
     ],
+    "battery_aliases": {"venus1": "accu-1", "venus2": "accu-2"},
     "main_fuse_a": 25,
     "roof_tilt": 30,
     "roof_azimuth": -30,

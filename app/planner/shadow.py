@@ -15,7 +15,7 @@ from dataclasses import replace
 from typing import Any
 
 from . import sources
-from .config import PlannerConfig, from_dict, reference_household, to_dict
+from .config import PlannerConfig, battery_name, from_dict, reference_household, to_dict
 from .core import BatteryState, PlanError, PlanInput, PlanResult, make_plan
 from .timeutil import format_minute, parse_iso
 
@@ -43,8 +43,6 @@ KEEP_DAYS = 30
 FIRST_HOURS_QUARTERS = 16
 MAX_DIFFERENCES = 8
 HISTORY_ROWS = 960
-# the Homey script of the reference household names its batteries Venus1 and Venus2
-LEGACY_NAMES = {'venus1': 'accu-1', 'venus2': 'accu-2'}
 
 Connect = Callable[[], sqlite3.Connection]
 KvRead = Callable[[sqlite3.Connection, str], tuple[Any, Any]]
@@ -112,8 +110,8 @@ def _history(con: sqlite3.Connection, before: str) -> tuple[list[list], list[lis
     return history, solar
 
 
-def _battery_name(packet_battery: dict) -> str | None:
-    return LEGACY_NAMES.get(str(packet_battery.get('naam', '')).lower())
+def _battery_name(packet_battery: dict, cfg: PlannerConfig) -> str | None:
+    return battery_name(cfg, packet_battery.get('naam'))
 
 
 def input_from_packet(
@@ -124,10 +122,10 @@ def input_from_packet(
     batteries = [
         BatteryState(name, b.get('soc'), b.get('w'), b.get('noodstroom_w'), b.get('temp'), b.get('stil_s'))
         for b in status.get('accus') or []
-        if (name := _battery_name(b))
+        if (name := _battery_name(b, cfg))
     ]
     previous = {
-        name: b['opdracht'] for b in status.get('accus') or [] if (name := _battery_name(b)) and b.get('opdracht')
+        name: b['opdracht'] for b in status.get('accus') or [] if (name := _battery_name(b, cfg)) and b.get('opdracht')
     }
     return PlanInput(
         now_ms=now,

@@ -62,10 +62,11 @@ const P1 = 'homey-id-p1';          // Slimme Meter (HomeWizard)
 const PV_GARAGE = 'homey-id-pv-garage';   // measure_power in W
 const PV_HUIS = 'homey-id-pv-huis';     // custom number1 in W (Delta-omvormer)
 
+// naam = voor in de logboeken en meldingen; logisch = de naam die het dashboard en de container kennen (profiel).
 // min = ondergrens in %. Venus1 houdt 30% over als reserve voor de noodstroom (koelkast).
 const ACCUS = [
-  { id: VENUS2, naam: 'Venus2', min: 12, stuur: true },
-  { id: VENUS1, naam: 'Venus1', min: 30, stuur: STUUR_VENUS1 },
+  { id: VENUS2, naam: 'Venus2', logisch: 'accu-2', min: 12, stuur: true },
+  { id: VENUS1, naam: 'Venus1', logisch: 'accu-1', min: 30, stuur: STUUR_VENUS1 },
 ];
 
 // Accu
@@ -686,7 +687,7 @@ if (DASHBOARD_URL) {
       },
       status: {
         t: nu.toISOString(), live: LIVE, actie: actieNu, uitvoer,
-        accus: ACCUS.map(a => ({ naam: a.naam, min: a.min, soc: a.soc, w: val(a.caps, 'measure_power_ongrid'), noodstroom_w: val(a.caps, 'measure_power_offgrid'),
+        accus: ACCUS.map(a => ({ naam: a.logisch, min: a.min, soc: a.soc, w: val(a.caps, 'measure_power_ongrid'), noodstroom_w: val(a.caps, 'measure_power_offgrid'),
           temp: val(a.caps, 'measure_temperature'), opdracht: vorige[a.id] || null, stil_s: val(a.caps, 'last_message_received') })),
         net_w: p1W, pv_w: pvNu, prijs: r(slots[0].koop, 4),
         fasen_a: ['l1', 'l2', 'l3'].map(f => val(p1, 'measure_current.' + f)),
@@ -706,6 +707,7 @@ if (DASHBOARD_URL) {
       wait(5000).then(() => { throw new Error('geen antwoord binnen 5 seconden'); }),
     ]);
     if (!antwoord.ok) throw new Error('HTTP ' + antwoord.status);
+    global.set('laadplan_fout', '');   // geslaagd: de fout van een eerdere run (of van deze, die zojuist is meegestuurd) is afgehandeld
   } catch (e) {
     console.log('Dashboard bijwerken mislukt: ' + e.message);
     meldFout('dashboard niet bereikbaar, controleer of de container draait');

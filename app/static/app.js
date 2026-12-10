@@ -86,15 +86,15 @@
     const d = await haal('/api/nu');
     zetStatus(d);
     const st = d.status || {}, plan = d.plan, accus = (st.accus || []).slice().sort((a, b) => String(a.naam).localeCompare(String(b.naam)));
-    const cap = (d.model && d.model.cap_kwh) || 5.12;
+    const capVan = a => (d.capaciteiten && d.capaciteiten[a.naam]) || 5.12;   // capaciteit staat in het profiel
 
     // hero: beide accu's samen
     const socs = accus.filter(a => a.soc != null);
     if (socs.length) {
       const gem = socs.reduce((x, a) => x + a.soc, 0) / socs.length;
       $('hero-soc').textContent = pct(gem);
-      const inhoud = socs.reduce((x, a) => x + a.soc / 100 * cap, 0);
-      $('hero-sub').textContent = kwh(inhoud) + ' van ' + kwh(cap * socs.length) + ' · ' + socs.map(a => a.naam + ' ' + pct(a.soc)).join(' · ');
+      const inhoud = socs.reduce((x, a) => x + a.soc / 100 * capVan(a), 0);
+      $('hero-sub').textContent = kwh(inhoud) + ' van ' + kwh(socs.reduce((x, a) => x + capVan(a), 0)) + ' · ' + socs.map(a => a.naam + ' ' + pct(a.soc)).join(' · ');
       const meter = document.createElement('div'); meter.className = 'meter';
       const vul = document.createElement('span'); vul.style.width = Math.max(1, gem) + '%'; vul.style.background = 'var(--s1)';
       meter.appendChild(vul); $('hero-sub').appendChild(meter);
@@ -165,7 +165,7 @@
     $('dag-vooruit').disabled = d.dag >= vandaagLokaal();
     $('dag-terug').disabled = !!d.eerste_dag && d.dag <= d.eerste_dag;
     $('dag-bron').textContent = fDatumLang.format(new Date(d.dag + 'T12:00:00Z')) +
-      (d.voorspelling_van ? (d.voorspelling_van === d.dag ? ' · voorspelling van begin van de dag' : ' · voorspelling van de dag ervoor') : ' · geen voorspelling bewaard');
+      (d.voorspelling_van ? (d.voorspelling_van === d.dag ? ' · voorspelling van begin van de dag' : ' · voorspelling van de dag ervoor') : ' · geen voorspelling bewaard') + (d.leeg ? ' · geen gegevens voor deze dag' : '');
 
     const T = [];
     for (let t = tijdVan(d.van); t < tijdVan(d.tot); t += KW) T.push(t);
@@ -178,14 +178,15 @@
 
     const verbruikW = T.map(t => m(t, 'verbruik_w'));
     const verbruikV = T.map(t => v(t, 'verbruik_w'));
-    const som = a => a.reduce((x, y) => x + (y || 0), 0) / 4000;
     const sc = d.score;
-    const werkelijk = sc && sc.n ? sc.afn - sc.ter - sc.acc + sc.pv : som(verbruikW);
-    const voorspeld = sc && sc.vV != null ? sc.vV : (d.voorspelling.length ? som(verbruikV) : null);
-    const afw = voorspeld && werkelijk ? (voorspeld - werkelijk) / werkelijk * 100 : null;
+    // werkelijk en voorspeld over dezelfde kwartieren; de voorspelling voor de hele dag staat er apart naast
+    const vg = d.vergelijking || { verbruik: {}, opwek: {} };
+    const deel = x => x.voorspeld == null ? '' : 'voorspeld ' + kwh(x.voorspeld) + ' over dezelfde ' + x.kwartieren + ' kwartieren' +
+      (x.afwijking_pct != null ? ' (' + (x.afwijking_pct > 0 ? '+' : '') + nl(x.afwijking_pct, 0) + '%)' : '') +
+      (x.voorspeld_dag != null && x.kwartieren < T.length ? ' · hele dag ' + kwh(x.voorspeld_dag) : '');
     const lijst = [
-      { label: 'Verbruik', waarde: kwh(werkelijk), delta: voorspeld != null ? 'voorspeld ' + kwh(voorspeld) + (afw != null ? ' (' + (afw > 0 ? '+' : '') + nl(afw, 0) + '%)' : '') : '' },
-      { label: 'Opwek', waarde: kwh(sc ? sc.pv : som(T.map(t => m(t, 'pv_w')))), delta: sc && sc.vPv != null ? 'voorspeld ' + kwh(sc.vPv) : '' },
+      { label: 'Verbruik', waarde: kwh(vg.verbruik.werkelijk), delta: deel(vg.verbruik) },
+      { label: 'Opwek', waarde: kwh(vg.opwek.werkelijk), delta: deel(vg.opwek) },
     ];
     if (sc) {
       lijst.push({ label: 'Kosten', waarde: eur(sc.k), delta: 'zonder accu ' + eur(sc.kZ) });

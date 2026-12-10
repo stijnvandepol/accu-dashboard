@@ -58,7 +58,7 @@ def score_log(days: int = 12) -> dict:
         use = 14 + 1.9 * max(0, 16 - temp[d]) + (1.5 if i % 7 in (5, 6) else 0)
         from_grid = round(use - solar + 0.6, 3)
         log[d] = {
-            'vanaf': '00:05', 'vV': round(use * 0.9, 1), 'vPv': round(solar * 1.2, 1), 'n': 96 if i != -3 else 40,
+            'vanaf': '00:05', 'vV': round(use * 0.9, 1), 'vPv': round(solar * 1.05, 1), 'n': 96 if i != -3 else 40,
             'pv': solar, 'afn': from_grid, 'ter': 0.2, 'acc': 0.4, 'k': round(from_grid * 0.27, 4),
             'kZ': round(from_grid * 0.31, 4), 'act': {'AUTO': 60, 'LADEN': 12, 'VASTHOUDEN': 24},
             'vsp': {day(i + 1): [0.29, 30.0, 4.0, 1], day(i + 2): [0.3, 31.0, 4.0, 0]}, 'p': 0.28,
@@ -181,6 +181,39 @@ class SameAsTheHomeyScript(unittest.TestCase):
         log = {d: v for d, v in score_log().items() if d >= day(-3)}
         record, _ = self.compare(None, the_score=log)
         self.assertIsNone(record['verbruikModel'])
+
+
+class OwnSolarScale(unittest.TestCase):
+    """Without a key the review tunes PV_SCHAAL itself from measured against predicted solar."""
+
+    def log(self, predicted_over_measured: float, days: int = 7) -> dict:
+        log = score_log()
+        for d in sorted(log)[-days - 1 : -1]:
+            log[d] |= {'pv': 10.0, 'vPv': round(10.0 * predicted_over_measured, 1), 'n': 96}
+        for d in sorted(log)[: -days - 1]:
+            log[d] |= {'vPv': None}
+        return log
+
+    def test_a_forecast_that_is_too_low_raises_the_scale_within_the_step(self):
+        record, new = run_python(None, self.log(0.25))  # predicted a quarter of what was measured
+        self.assertEqual(new['PV_SCHAAL'], 1.675)  # one step of a quarter of the range (0.3 - 3), not x4
+        self.assertEqual(record['wijzigingen'], ['PV_SCHAAL: 1 -> 1.675'])
+
+    def test_it_builds_on_the_scale_in_force(self):
+        _, new = run_python(None, self.log(2.0), {'PV_SCHAAL': 1.5})  # predicted twice the measurement
+        self.assertEqual(new['PV_SCHAAL'], 0.825)  # 1.5 x 0.5 = 0.75, but one step is at most 0.675
+
+    def test_a_forecast_within_ten_percent_is_left_alone(self):
+        record, new = run_python(None, self.log(1.08))
+        self.assertEqual((new['PV_SCHAAL'], record['wijzigingen']), (1, []))
+
+    def test_too_few_days_changes_nothing(self):
+        _, new = run_python(None, self.log(0.25, days=2))
+        self.assertEqual(new['PV_SCHAAL'], 1)
+
+    def test_what_claude_proposes_wins(self):
+        _, new = run_python(json.dumps({'config': {'PV_SCHAAL': 1.1}}), self.log(0.25))
+        self.assertEqual(new['PV_SCHAAL'], 1.1)
 
 
 class Review(unittest.TestCase):
