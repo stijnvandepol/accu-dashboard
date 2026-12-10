@@ -45,7 +45,7 @@ a HomeWizard P1 meter, solar panels, 3x25 A, Frank Energie.
 | | Fixed tariff | One price per kWh and one for feed-in after net metering ends. |
 | Price forecast | EpexPredictor (NL) | Not used with a fixed tariff. |
 | Meter and solar | Any Homey device with `measure_power` | Phase currents are needed for the fuse check. |
-| Smart home | Homey Pro with HomeyScript | A real Homey app was researched: [`docs/homey-app.md`](docs/homey-app.md). |
+| Smart home | Homey Pro with HomeyScript | A real Homey app was researched: [`docs/homey-app.md`](docs/homey-app.md). Protocol: [`docs/protocol-v1.md`](docs/protocol-v1.md). |
 
 A new battery is a driver of a few lines in [`homey/Accu-Uitvoerder.js`](homey/Accu-Uitvoerder.js) (`read`, `auto`,
 `power`); a new price source is one function in [`app/planner/sources.py`](app/planner/sources.py) that returns the
@@ -57,11 +57,11 @@ Runs anywhere Docker runs; images are built for `amd64` and `arm64`.
 
 1. Create a folder, for example `/volume1/docker/laadplanner` on a Synology NAS.
 2. Put [`docker-compose.yml`](docker-compose.yml) in it, and a `.env` based on [`.env.example`](.env.example) with
-   a long random `DASHBOARD_TOKEN`.
+   at least a `DASHBOARD_WACHTWOORD`. The token for Homey is generated at the first start.
 3. Start it:
    - **Synology Container Manager**: *Project* → *Create* → choose the folder → it uses the compose file.
    - **Command line**: `docker compose up -d`
-4. Open `http://<server-ip>:8095`.
+4. Open `http://<server-ip>:8095` and follow the tab **Start**: password, profile, the script for Homey, devices, trial or live.
 
 Health: `http://<server-ip>:8095/health` reports the version, how long ago Homey last sent data, and whether
 the price and weather sources are reachable (`status`: `ok` or `waarschuwing`).
@@ -93,7 +93,7 @@ Your data lives in `./data`; include that folder in your backups.
 The household profile is stored in the database; on first start the reference household is filled in. Open the tab
 **Instellingen** to make it yours (needs `DASHBOARD_WACHTWOORD`; without it the tab is read-only):
 
-- **Huis en accu's**: one or two batteries (name, reserve, capacity, power), main fuse, panel tilt and direction,
+- **Huis en accu's**: one to eight batteries (name, reserve, capacity, power), main fuse, panel tilt and direction,
   the price source with its markup, tax or fixed price, VAT, the end of net metering. The battery names must equal the logical names in *Accu-Uitvoerder*; that script
   also guards reserve, fuse and cold with its own values, so change those there too.
 - **Planner**: the twelve planner settings. The weekly review keeps tuning the first eight; a value you set by hand
@@ -105,14 +105,22 @@ The household profile is stored in the database; on first start the reference ho
 - While the old Homey script still plans, the tab says so: the settings only count once *Accu-Uitvoerder* asks the
   container for the plan. Values you set by hand survive the old script's quarterly delivery.
 
-Not there: the time zone (the dashboard shows Dutch time), solar per roof face, and a step-by-step wizard; you fill
-in the settings on this tab and the names and token in the Homey script by hand.
+Solar: fill in the installed power (`pv_kwp`) and the planner starts from it and keeps learning. A fixed tariff can
+have a night price (`fixed_price_night`, 23:00 to 07:00 and the weekend by default).
+
+Not there: the time zone (the dashboard shows Dutch time), solar per roof face with its own direction, and supplier
+presets for markup and tax (you fill those in).
 
 ## Connect Homey
 
+The easy way is the tab **Start** in the dashboard: it hands out the script *Accu-Uitvoerder* with the address and the
+token filled in, lets you run it once with the argument `ontdek` so you can pick your meter, solar inverters and
+batteries from a list, and ends with a trial or live switch. The steps below are the manual way and the old
+dashboard-only phase.
+
 1. In HomeyScript, open the script **Laadplanner** (copy from [`homey/referentie/Laadplanner.js`](homey/referentie/Laadplanner.js)
    and fill in your own device ids at the top).
-2. Set `DASHBOARD_URL` to `'http://<server-ip>:8095/api/ingest'` and `DASHBOARD_TOKEN` to the token from `.env`.
+2. Set `DASHBOARD_URL` to `'http://<server-ip>:8095/api/ingest'` and `DASHBOARD_TOKEN` to the token (in the tab **Start**, or at `/api/v1/koppeling` behind the password; `DASHBOARD_TOKEN` in `.env` if you set one).
 3. Save. After the next quarter the dashboard fills; ten days of history arrive with the first run after the full hour.
 
 If the dashboard is unreachable, Homey shows "dashboard niet bereikbaar" on its timeline. Battery control continues:
@@ -120,12 +128,12 @@ in phase 1 the dashboard only watches.
 
 ## Let the container control
 
-First run in watching mode for a few days and check the **Schaduwmodus** card under *Model*: the container should
+First run in watching mode for a few days and check the **Schaduwmodus** card under *Status*: the container should
 decide the same as Homey in (nearly) every quarter. Then switch:
 
 1. In HomeyScript, create the script **Accu-Uitvoerder** from [`homey/Accu-Uitvoerder.js`](homey/Accu-Uitvoerder.js).
    Fill in the block *settings* at the top: `CONTAINER_URL` (`'http://<server-ip>:8095'`), `CONTAINER_TOKEN` (the
-   token from `.env`), and the Homey device ids of your meter, solar inverters and batteries. Keep the logical
+   token, see above), and the Homey device ids of your meter, solar inverters and batteries. Keep the logical
    names (`accu-1`, `accu-2`): the household profile in the container uses them.
 2. **Trial.** Leave `LIVE = false` and run the script by hand; the old flow can stay on. It measures, asks the
    container and applies the safety rules, but commands nothing and changes no variables. The output line should say
@@ -201,6 +209,32 @@ With the container in control you can steer it yourself:
   **Schaduwmodus** card: how often the container decides the same as Homey, and where not.
 
 Every chart has a *Tabel* button with the same numbers.
+
+## FAQ
+
+**How much will it save?** That depends on your contract, your consumption and your battery, and I do not promise a
+number. The *Week* tab shows what the plan saved against doing nothing, calculated from your own measurements. Run it
+as a trial for a few weeks and judge from that.
+
+**Can it damage my battery or my fuse?** The container only advises. The Homey script keeps its own safety rules
+(fuse per phase, reserve, cold) and they always win over the container. Start with `LIVE = false`, which commands
+nothing, and read the output before you switch. You use this at your own risk; see the licence.
+
+**What if the container is down?** The script uses the plan it received last (at most two hours old), then puts the
+batteries on AUTO (zero on the meter) and posts a notification.
+
+**Does it need the internet?** For prices, the price forecast and the weather: yes. The Homey link stays on your
+network. Nothing of yours is sent to a cloud service of this project; there is none. The optional weekly review with
+Claude sends consumption and settings to Anthropic, and only if you set `CLAUDE_API_KEY`.
+
+**Which contracts work?** Frank Energie, any dynamic contract through day-ahead prices with your own markup and
+tax, and a fixed tariff, optionally with a night price. There are no presets per supplier yet.
+
+**My battery is not a Marstek.** Try the driver `homey_target_power` as a trial, or write a driver of a few lines
+(see [`CONTRIBUTING.md`](CONTRIBUTING.md)). Report what you find, with the app and the battery, in an issue.
+
+**Do I have to use the dashboard in Dutch?** No: the dashboard follows the language of your browser (Dutch or
+English). Some texts that the server makes itself, such as the names of settings, are still Dutch.
 
 ## Security
 

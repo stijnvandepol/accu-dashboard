@@ -12,6 +12,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   were taken from a comparison site that cites the suppliers' own pages, and another site gave different numbers for
   some of them, so check with your supplier. Frank Energie remains its own price source; there is no preset for Tibber
   because no reliable figure was found.
+- README: a FAQ with honest answers on savings, risks, fallback, privacy and contracts.
+- `docs/protocol-v1.md`: the link protocol on one page. README: install and Homey chapters follow the Start tab.
 - Day/night tariff next to the fixed tariff: `fixed_price_night` (0 = one price all day), `night_start_hour` and
   `night_end_hour` in the profile; the weekend counts as night. The plan and the dashboard use the right price per
   quarter. Prices per supplier (presets) are not in yet: they need verified numbers.
@@ -40,6 +42,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
   produces, such as the names of settings or the reason of the weekly review, are not translated yet.
 
 ### Changed
+- The container image is built and pushed only for a release tag (`v1.0.0`); a push to `main` or a pull request
+  only builds it as a check. `:latest` now means the newest release. Whoever pulls `:latest` after every merge now
+  gets updates when a tag is made.
 - The tab *Model* is gone: its efficiency and solar cards and the shadow mode moved to *Status*, the learned
   consumption pattern and the settings tuned by the weekly review to *Week*. `#model` in a bookmark still opens *Status*.
 - One to eight batteries (was one or two). The readings of each battery are kept in their own table
