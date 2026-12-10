@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Database schema versioning (`PRAGMA user_version`) with migrations, each in one transaction. Before a migration runs
+  on an existing database a copy is made next to it (`accu.db.bak-v<version>`). A database from a newer version is
+  refused instead of damaged.
+
 ### Changed
 - `app/server.py` (860 lines) is split by responsibility: `server.py` (HTTP), `api.py` (what the dashboard reads),
   `ingest.py` (receiving data, shadow mode, control state, weekly review), `storage.py` (database and time helpers)
