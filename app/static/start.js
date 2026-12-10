@@ -21,6 +21,51 @@
   }
   const tekst = (sleutel, vars) => el('p', { className: 'tekst', textContent: t(sleutel, vars) });
 
+
+  const ROLLEN = ['', 'meter', 'zon', 'accu'];
+  async function apparatenStap(mag) {
+    if (!mag) return stap(4, false, 'start.apparaten_kop', tekst('start.script_na_wachtwoord'));
+    const d = await haal('/api/v1/ontdek');
+    if (!d.apparaten.length) return stap(4, false, 'start.apparaten_kop', tekst('start.apparaten_leeg'));
+    // per device: the saved choice if there is one, otherwise the suggestion
+    const keuze = d.keuze, rolVan = {}, driverVan = {}, naamVan = {};
+    for (const a of d.apparaten) { rolVan[a.id] = a.gok.rol || ''; driverVan[a.id] = a.gok.driver || 'homey_target_power'; }
+    if (keuze) {
+      for (const a of d.apparaten) rolVan[a.id] = '';
+      rolVan[keuze.meter] = 'meter';
+      for (const z of keuze.zon) rolVan[z.id] = 'zon';
+      for (const b of keuze.accus) { rolVan[b.id] = 'accu'; driverVan[b.id] = b.driver; naamVan[b.id] = b.naam; }
+    }
+    const rolSel = {}, driverSel = {}, naamSel = {};
+    const rijen = d.apparaten.filter(a => rolVan[a.id] || a.capabilities.includes('measure_power') || a.capabilities.includes('measure_battery')).map(a => {
+      rolSel[a.id] = el('select', {}, ...ROLLEN.map(r => el('option', { value: r, textContent: t('start.rol.' + (r || 'geen')), selected: r === rolVan[a.id] })));
+      driverSel[a.id] = el('select', {}, ...['marstek_venus', 'homey_target_power'].map(x => el('option', { value: x, textContent: x, selected: x === driverVan[a.id] })));
+      naamSel[a.id] = el('select', {}, ...d.accus.map(n => el('option', { value: n, textContent: n, selected: n === naamVan[a.id] })));
+      return el('tr', {}, el('td', { textContent: a.naam || a.id }), el('td', { textContent: a.klasse }), el('td', {}, rolSel[a.id]), el('td', {}, driverSel[a.id], naamSel[a.id]));
+    });
+    const status = el('span', { className: 'kaart-sub' });
+    const opslaan = el('button', { type: 'button', className: 'knop knop-hoofd', textContent: t('start.apparaten_opslaan') });
+    opslaan.addEventListener('click', async () => {
+      const ids = r => d.apparaten.filter(a => rolSel[a.id] && rolSel[a.id].value === r).map(a => a.id);
+      const body = {
+        meter: ids('meter')[0],
+        zon: ids('zon').map((id, i) => ({ id, capability: 'measure_power', naam: 'zon-' + (i + 1) })),
+        accus: ids('accu').map(id => ({ id, driver: driverSel[id].value, naam: naamSel[id].value })),
+      };
+      if (ids('meter').length !== 1) { status.textContent = t('start.een_meter'); return; }
+      const r = await post('/api/v1/koppeling', body);
+      const antwoord = await r.json().catch(() => ({}));
+      if (!r.ok) { status.textContent = antwoord.fout || ('HTTP ' + r.status); return; }
+      laad();
+    });
+    return stap(4, Boolean(keuze), 'start.apparaten_kop', tekst('start.apparaten_tekst'),
+      el('div', { className: 'tabel-wrap' }, el('table', {},
+        el('thead', {}, el('tr', {}, ...['start.kol_apparaat', 'start.kol_soort', 'start.kol_rol', 'start.kol_accu'].map(k => el('th', { textContent: t(k) })))),
+        el('tbody', {}, ...rijen))),
+      el('p', { className: 'knoppen' }, opslaan, status),
+      keuze ? tekst('start.apparaten_klaar') : el('span'));
+  }
+
   async function laad() {
     const [sturing, status] = await Promise.all([haal('/api/sturing'), haal('/api/status')]);
     const staat = id => (status.controles.find(c => c.id === id) || {}).staat;
@@ -29,7 +74,11 @@
     // 1. password: without it the dashboard cannot change anything and cannot hand out the script
     kaarten.push(stap(1, sturing.kan_wijzigen, 'start.wachtwoord_kop', sturing.kan_wijzigen ? tekst('start.wachtwoord_ok') : tekst('start.wachtwoord_nodig')));
 
-    // 2. the script
+    // 2. the profile
+    kaarten.push(stap(2, staat('profiel') === 'ok', 'start.profiel_kop', tekst('start.profiel_tekst'),
+      el('p', { className: 'knoppen' }, el('a', { className: 'knop knop-hoofd', href: '#instellingen', textContent: t('start.naar_instellingen') }))));
+
+    // 3. the script
     let koppeling = null;
     if (sturing.kan_wijzigen) { try { koppeling = await haal('/api/v1/koppeling'); } catch (e) { koppeling = null; } }
     const gezien = staat('script') === 'ok';
@@ -49,11 +98,8 @@
         el('p', { className: 'kaart-sub', textContent: t('start.adres', { url: koppeling.url || t('start.adres_onbekend') }) }),
         tekst(gezien ? 'start.script_gezien' : 'start.script_niet_gezien'));
     }
-    kaarten.push(stap(2, gezien, 'start.script_kop', ...inhoud2));
-
-    // 3. the profile
-    kaarten.push(stap(3, staat('profiel') === 'ok', 'start.profiel_kop', tekst('start.profiel_tekst'),
-      el('p', { className: 'knoppen' }, el('a', { className: 'knop knop-hoofd', href: '#instellingen', textContent: t('start.naar_instellingen') }))));
+    kaarten.push(stap(3, gezien, 'start.script_kop', ...inhoud2));
+    kaarten.push(await apparatenStap(Boolean(koppeling)));
 
     // 4. trial or live
     const live = sturing.sturen !== false;
@@ -62,7 +108,7 @@
     const zet = async waarde => { const r = await post('/api/sturing', { sturen: waarde }); if (r.ok) laad(); };
     kiesLive.addEventListener('click', () => zet(true));
     kiesProef.addEventListener('click', () => zet(false));
-    kaarten.push(stap(4, live && gezien, 'start.sturen_kop', tekst('start.sturen_tekst'),
+    kaarten.push(stap(5, live && gezien, 'start.sturen_kop', tekst('start.sturen_tekst'),
       tekst(live ? 'start.sturen_live' : 'start.sturen_proef'),
       el('p', { className: 'knoppen' }, kiesProef, kiesLive),
       el('p', { className: 'kaart-sub', textContent: t('start.sturen_noot') })));

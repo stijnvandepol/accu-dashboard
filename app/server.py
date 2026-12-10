@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import conf
+import discovery
 from api import (
     api_dag,
     api_export,
@@ -26,7 +27,18 @@ from api import (
     api_weekcontrole,
     homey_script,
 )
-from ingest import api_stap, api_status, api_sturing, api_sturing_zet, schaduw_plannen, verwerk, week_lus
+from ingest import (
+    api_koppeling_zet,
+    api_ontdek,
+    api_ontdekt,
+    api_stap,
+    api_status,
+    api_sturing,
+    api_sturing_zet,
+    schaduw_plannen,
+    verwerk,
+    week_lus,
+)
 from planner import __version__, control, settings
 from storage import init_db
 
@@ -124,12 +136,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stuur(200, api_schaduw())
             if u.path == '/health':
                 return self.stuur(200, api_health())
-            if u.path in ('/api/v1/script', '/api/v1/koppeling'):
+            if u.path in ('/api/v1/script', '/api/v1/koppeling', '/api/v1/ontdek'):
                 if not conf.WACHTWOORD:     # the token is in it: only behind the password
                     return self.fout(403, 'stel DASHBOARD_WACHTWOORD in om het script te kunnen ophalen')
                 host = self.headers.get('Host')
                 if u.path == '/api/v1/koppeling':
                     return self.stuur(200, api_koppeling(host))
+                if u.path == '/api/v1/ontdek':
+                    return self.stuur(200, api_ontdekt())
                 return self.stuur(200, homey_script(host), 'text/javascript; charset=utf-8')
         except control.BadRequest as e:
             return self.fout(400, str(e))
@@ -166,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
         pad = urlparse(self.path).path
         if pad in DASHBOARD_ACTIES:
             return self.dashboard_actie(DASHBOARD_ACTIES[pad])
-        if pad not in ('/api/ingest', '/api/v1/stap', '/api/v1/status'):
+        if pad not in ('/api/ingest', '/api/v1/stap', '/api/v1/status', '/api/v1/ontdek'):
             return self.stuur(404, {'fout': 'niet gevonden'})
         auth = self.headers.get('Authorization', '')
         if not conf.TOKEN or not hmac.compare_digest(auth.encode(), ('Bearer ' + conf.TOKEN).encode()):
@@ -174,6 +188,11 @@ class Handler(BaseHTTPRequestHandler):
         p = self.lees_json()
         if p is None:
             return None
+        if pad == '/api/v1/ontdek':
+            try:
+                return self.stuur(200, api_ontdek(p))
+            except discovery.Invalid as e:
+                return self.fout(400, str(e))
         if pad == '/api/v1/stap':
             return self.koppeling(api_stap, p)
         if pad == '/api/v1/status':
@@ -209,8 +228,8 @@ class Handler(BaseHTTPRequestHandler):
             log.exception('actie vanuit het dashboard mislukt')
             return self.fout(500, 'interne fout, zie het log van de container')
 
-DASHBOARD_ACTIES = {'/api/sturing': api_sturing_zet, '/api/weekcontrole': api_weekcontrole,
-                    '/api/instellingen': api_instellingen_zet}
+DASHBOARD_ACTIES = {'/api/sturing': api_sturing_zet, '/api/v1/koppeling': api_koppeling_zet,
+                    '/api/weekcontrole': api_weekcontrole, '/api/instellingen': api_instellingen_zet}
 
 if __name__ == '__main__':
     logging.basicConfig(level=os.environ.get('DASHBOARD_LOGNIVEAU', 'INFO').upper(),
