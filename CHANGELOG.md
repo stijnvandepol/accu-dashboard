@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-10
+
 ### Changed
 - Solar learning is more robust: per hour over the last 14 days, only hours with the sun more than 5 degrees above
   the horizon, readings above 1.2 x the installed kWp dropped, and a median of measured/forecast weighted by yield
