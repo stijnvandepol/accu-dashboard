@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Tab *Start*: a guided setup in four steps (password, the script for Homey with a copy button, the profile, trial or
+  live), each with a tick when done. A first part of the wizard of the roadmap; discovery and solar per roof group follow.
 - The token for the Homey link is generated at the first start and kept in the database; `DASHBOARD_TOKEN` stays an
   override. `GET /api/v1/script` hands out `homey/Accu-Uitvoerder.js` with the address and the token filled in, and
   `GET /api/v1/koppeling` returns them for the dashboard; both need `DASHBOARD_WACHTWOORD`. `DASHBOARD_URL` sets the
